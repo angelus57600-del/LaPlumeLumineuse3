@@ -1,0 +1,18 @@
+{
+  "name": "Nuit",
+  "dark": true,
+  "tokens": {
+    "bg": "#14171C",
+    "surface": "#1B1F26",
+    "surface_alt": "#232832",
+    "border": "#2E3440",
+    "text": "#E6E9EF",
+    "text_muted": "#A3ABB9",
+    "accent": "#7AA2F7",
+    "accent_text": "#0E1116",
+    "highlight": "#2C3B57",
+    "success": "#6CC08B",
+    "warning": "#E5B567",
+    "error": "#F28B82"
+  }
+}

@@ -1,0 +1,17 @@
+# La Plume Lumineuse 3 — dépendances de base
+PySide6>=6.6
+numpy>=1.26,<2   # Chatterbox (voix clonée) exige numpy 1.x : ne pas monter en 2.x
+sounddevice>=0.4
+soundfile>=0.12
+piper-tts>=1.2
+edge-tts>=6.1
+pymupdf>=1.23
+python-docx>=1.1
+EbookLib>=0.18
+beautifulsoup4>=4.12
+odfpy>=1.4
+pydub>=0.25
+
+# Facultatif, installés à la demande depuis l'application :
+#   chatterbox-tts   (voix clonée, ~3 Go avec torch)
+#   elevenlabs       (voix payantes)

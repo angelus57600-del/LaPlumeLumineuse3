@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Build & installer outputs (published via GitHub Releases, not Git)
+build/python/
+build/_work/
+build/dist/
+installer/Output/
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

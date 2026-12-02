@@ -1,0 +1,672 @@
+"""Main window: library (left) · reading column (centre) · settings (right,
+hidden by default) · reading bar (bottom). Logic lives in the two
+controllers; book-related dialogs are opened from ui/book_actions.py."""
+from __future__ import annotations
+
+import logging
+import subprocess
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QHBoxLayout,
+                               QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+                               QProgressDialog, QToolButton, QVBoxLayout, QWidget)
+
+from laplume import APP_NAME, APP_VERSION, GITHUB_REPO
+from laplume.core.book import LoadedBook
+from laplume.core.extraction import FILE_DIALOG_FILTER
+from laplume.storage.config import Config
+from laplume.storage.library import book_status
+from laplume.storage.updater import ReleaseInfo, UpdateChecker, UpdateDownloader
+from laplume.tts.catalog import VoiceCatalog
+from laplume.tts.voice_test import VoiceTestWorker
+from laplume.ui import theme
+from laplume.ui.book_actions import BookActions
+from laplume.ui.dialogs.engine_install import EngineInstallDialog
+from laplume.tts.base import get_engine
+from laplume.tts.player import current_output_name, set_output_device
+from laplume.ui.dialogs.voice_manager import VoiceManagerDialog
+from laplume.ui.library_controller import LibraryController
+from laplume.ui.reading_controller import PAUSED, PLAYING, PREPARING, ReadingController
+from laplume.ui.widgets.book_card import pretty_title
+from laplume.ui.widgets.icon_button import IconButton
+from laplume.ui.widgets.library_panel import LibraryPanel
+from laplume.ui.widgets.reader_view import ReaderView
+from laplume.ui.widgets.settings_panel import SettingsPanel
+from laplume.ui.widgets.transport_bar import TransportBar
+
+log = logging.getLogger(__name__)
+TEXT_INPUTS = (QLineEdit, QPlainTextEdit, QAbstractSpinBox)
+
+
+class _KeyFilter(QObject):
+    """Space and arrows control reading, except while typing in a field."""
+
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt API)
+        if event.type() != QEvent.KeyPress or not self.window.isActiveWindow():
+            return False
+        focus = QApplication.focusWidget()
+        if isinstance(focus, TEXT_INPUTS) or (isinstance(focus, QComboBox) and focus.view().isVisible()):
+            return False
+        if event.modifiers() not in (Qt.NoModifier, Qt.KeypadModifier):
+            return False
+        if QApplication.activeModalWidget() is not None:
+            return False
+        actions = {Qt.Key_Space: self.window.reading.toggle,
+                   Qt.Key_Left: lambda: self.window.open_neighbour(-1),
+                   Qt.Key_Right: lambda: self.window.open_neighbour(1)}
+        action = actions.get(event.key())
+        if action and not event.isAutoRepeat():
+            action()
+            return True
+        return False
+
+
+class MainWindow(QMainWindow):
+    """Application window."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION.split('.')[0]}")
+        self.setMinimumSize(980, 620)
+        self.config = Config()
+        self.catalog = VoiceCatalog(self.config)
+        self.library = LibraryController(self.config)
+        self.reading = ReadingController(self.config, self.catalog)
+        self.book: LoadedBook | None = None
+        self._voice_test: VoiceTestWorker | None = None
+        self._update_checker: UpdateChecker | None = None
+        self._update_downloader: UpdateDownloader | None = None
+
+        self._build()
+        self.actions = BookActions(self)
+        self._connect()
+        self._apply_theme()
+        self._load_settings()
+        self._install_shortcuts()
+        QApplication.instance().installEventFilter(_KeyFilter(self))
+        self.setAcceptDrops(True)
+        self.library.notify()
+        if not self._open_last_book():
+            self.reading.preload()
+        if GITHUB_REPO:
+            QTimer.singleShot(3500, lambda: self.check_updates(silent=True))
+
+    # ── Layout ───────────────────────────────────────────────────────────────
+    def _build(self) -> None:
+        root = QWidget()
+        root.setObjectName("Root")
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._header())
+        middle = QHBoxLayout()
+        gap = theme.SPACE["m"]
+        middle.setContentsMargins(gap, gap, gap, gap)
+        middle.setSpacing(gap)
+        self.library_panel = LibraryPanel()
+        self.library_panel.setFixedWidth(LibraryPanel.WIDTH)
+        self.settings_panel = SettingsPanel()
+        self.settings_panel.setFixedWidth(SettingsPanel.WIDTH)
+
+        centre = QWidget()
+        centre.setObjectName("ReaderCard")
+        centre.setAttribute(Qt.WA_StyledBackground, True)
+        column = QVBoxLayout(centre)
+        column.setContentsMargins(1, 1, 1, 1)
+        column.setSpacing(0)
+        toolbar = QWidget()
+        toolbar.setObjectName("ReaderToolbar")
+        toolbar.setAttribute(Qt.WA_StyledBackground, True)
+        top = QHBoxLayout(toolbar)
+        top.setContentsMargins(theme.SPACE["m"], theme.SPACE["s"], theme.SPACE["m"], theme.SPACE["s"])
+        top.setSpacing(theme.SPACE["s"])
+        self.btn_library = IconButton("panel-left", "Afficher ou masquer la bibliothèque (Ctrl+B)")
+        self.btn_library.clicked.connect(self.toggle_library)
+        top.addWidget(self.btn_library)
+        self.btn_voice = IconButton("audio-lines", "Choisir la voix de lecture", text="Voix", flat=False, size=18)
+        self.btn_voice.setObjectName("VoicePill")
+        self.btn_voice.setPopupMode(QToolButton.InstantPopup)
+        self.voice_menu = QMenu(self.btn_voice)
+        self.voice_menu.aboutToShow.connect(self._fill_voice_menu)
+        self.btn_voice.setMenu(self.voice_menu)
+        top.addWidget(self.btn_voice)
+        top.addStretch()
+        self.btn_summary = IconButton("file-text", "Résumé du livre")
+        self.btn_summary.clicked.connect(lambda: self.book and self.actions.summary(self.book.path))
+        self.btn_characters = IconButton("users", "Fiche personnages")
+        self.btn_characters.clicked.connect(lambda: self.book and self.actions.characters(self.book.path))
+        self.btn_notes = IconButton("notebook-pen", "Notes et favoris")
+        self.btn_notes.clicked.connect(lambda: self.book and self.actions.notes(self.book.path))
+        for button in (self.btn_summary, self.btn_characters, self.btn_notes):
+            top.addWidget(button)
+        self.btn_live = IconButton("sparkles", "Lecture vivante IA : voix par personnage et émotions",
+                                   text="Lecture vivante", flat=False, size=16, checkable=True)
+        self.btn_live.setObjectName("LivePill")
+        self.btn_live.clicked.connect(self.reading.toggle_live)
+        top.addWidget(self.btn_live)
+        column.addWidget(toolbar)
+        self.reader = ReaderView()
+        column.addWidget(self.reader, 1)
+        self.status = QLabel("")
+        self.status.setObjectName("Status")
+        self.status.setAlignment(Qt.AlignCenter)
+        self.status.setContentsMargins(theme.SPACE["l"], theme.SPACE["xs"], theme.SPACE["l"], theme.SPACE["s"])
+        self.status.setWordWrap(True)
+        column.addWidget(self.status)
+
+        middle.addWidget(self.library_panel)
+        middle.addWidget(centre, 1)
+        middle.addWidget(self.settings_panel)
+        outer.addLayout(middle, 1)
+        self.transport = TransportBar()
+        outer.addWidget(self.transport)
+        self.setCentralWidget(root)
+        for widget in (self.reader.text, self.library_panel.list):
+            widget.setAcceptDrops(False)
+
+    def _header(self) -> QWidget:
+        """Refined title bar: luminous logo, name, tagline and quick theme switcher."""
+        header = QWidget()
+        header.setObjectName("Header")
+        header.setAttribute(Qt.WA_StyledBackground, True)
+        row = QHBoxLayout(header)
+        s = theme.SPACE
+        row.setContentsMargins(s["l"], s["s"], s["l"], s["s"])
+        row.setSpacing(s["m"])
+        self._feather = QLabel()
+        self._feather.setFixedSize(36, 36)
+        self._feather.setAlignment(Qt.AlignCenter)
+        row.addWidget(self._feather)
+        titles = QVBoxLayout()
+        titles.setContentsMargins(0, 0, 0, 0)
+        titles.setSpacing(0)
+        name = QLabel(APP_NAME)
+        name.setObjectName("AppTitle")
+        tagline = QLabel("LIRE  ·  ÉCOUTER  ·  EXPORTER")
+        tagline.setObjectName("AppSubtitle")
+        titles.addWidget(name)
+        titles.addWidget(tagline)
+        row.addLayout(titles)
+        row.addStretch()
+        self.btn_theme = IconButton("palette", "Changer le thème visuel", size=18)
+        self.btn_theme.setPopupMode(QToolButton.InstantPopup)
+        self.theme_menu = QMenu(self.btn_theme)
+        self.theme_menu.aboutToShow.connect(self._fill_theme_menu)
+        self.btn_theme.setMenu(self.theme_menu)
+        row.addWidget(self.btn_theme)
+        logo = theme.logo_pixmap(36)
+        if not logo.isNull():
+            self._feather.setPixmap(logo)
+        else:
+            refresh = lambda: self._feather.setPixmap(theme.manager().icon("feather", "accent", 24).pixmap(24, 24))
+            theme.manager().changed.connect(refresh)
+            refresh()
+        return header
+
+    def _fill_theme_menu(self) -> None:
+        menu = self.theme_menu
+        menu.clear()
+        current = self.config.get("theme", theme.manager().current.name)
+        for name in theme.manager().names:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == current)
+            action.triggered.connect(lambda _=False, n=name: self._select_theme_from_header(n))
+
+    def _select_theme_from_header(self, name: str) -> None:
+        self._on_theme(name)
+        idx = self.settings_panel.combo_theme.findText(name)
+        if idx >= 0:
+            self.settings_panel.combo_theme.blockSignals(True)
+            self.settings_panel.combo_theme.setCurrentIndex(idx)
+            self.settings_panel.combo_theme.blockSignals(False)
+
+    def _connect(self) -> None:
+        lib, rd, tp, sp = self.library_panel, self.reading, self.transport, self.settings_panel
+        lib.book_selected.connect(self.open_book)
+        lib.add_files_requested.connect(self.add_files)
+        lib.add_folder_requested.connect(self.add_folder)
+        lib.action_requested.connect(self.actions.handle)
+        self.library.books_changed.connect(self._on_books_changed)
+        self.library.loading.connect(self._on_loading)
+        self.library.book_loaded.connect(self._on_book_loaded)
+        self.library.load_failed.connect(self._on_load_failed)
+
+        rd.state_changed.connect(self._on_state)
+        rd.segment_changed.connect(self._on_segment)
+        rd.position_changed.connect(self._on_position)
+        rd.status.connect(self._set_status)
+        rd.error.connect(self._on_error)
+        rd.engine_needed.connect(self.install_engine)
+        rd.book_finished.connect(lambda: self.open_neighbour(1))
+        rd.live_changed.connect(self._on_live_changed)
+        self.reader.position_clicked.connect(rd.play_from_position)
+
+        tp.play_pause.connect(rd.toggle)
+        tp.stop.connect(rd.stop)
+        tp.restart.connect(rd.restart)
+        tp.previous_book.connect(lambda: self.open_neighbour(-1))
+        tp.next_book.connect(lambda: self.open_neighbour(1))
+        tp.seek.connect(lambda per_mille: rd.seek(int(per_mille / 1000 * len(rd.base))))
+        tp.speed_changed.connect(lambda v: self._set_audio("speed", v))
+        tp.volume_changed.connect(lambda v: self._set_audio("volume", v))
+        tp.export_requested.connect(self.actions.export_audio)
+        tp.settings_toggled.connect(self.toggle_settings)
+
+        sp.voice_changed.connect(lambda vid: self._set_voice("selected_voice", vid))
+        sp.male_voice_changed.connect(lambda vid: self._set_voice("voice_male_id", vid))
+        sp.female_voice_changed.connect(lambda vid: self._set_voice("voice_female_id", vid))
+        sp.language_changed.connect(self._on_language)
+        sp.test_voice_requested.connect(self.test_voice)
+        sp.cancel_test_requested.connect(self.cancel_voice_test)
+        sp.manage_voices_requested.connect(self.manage_voices)
+        sp.emotion_toggled.connect(lambda on: self._set_reading_option("emotion_mode", on))
+        sp.cinematic_toggled.connect(lambda on: self._set_reading_option("cinematic_mode", on))
+        sp.live_reading_requested.connect(rd.toggle_live)
+        sp.theme_changed.connect(self._on_theme)
+        sp.custom_color_changed.connect(self._on_custom_color)
+        sp.font_size_changed.connect(self._on_font_size)
+        sp.dyslexia_toggled.connect(self._on_dyslexia)
+        sp.reset_requested.connect(self.reset_settings)
+        sp.update_requested.connect(lambda: self.check_updates(silent=False))
+        sp.output_changed.connect(self._on_output)
+        theme.manager().changed.connect(self._apply_stylesheet)
+
+    def _install_shortcuts(self) -> None:
+        bindings = {
+            "Escape": self.reading.stop, "Ctrl+R": self.reading.restart,
+            QKeySequence.ZoomIn: lambda: self.change_font(+1), "Ctrl+=": lambda: self.change_font(+1),
+            QKeySequence.ZoomOut: lambda: self.change_font(-1),
+            "Ctrl+F": self._focus_search, "Ctrl+,": self.toggle_settings, "Ctrl+B": self.toggle_library,
+            "Ctrl+O": self.add_files,
+        }
+        for key, slot in bindings.items():
+            QShortcut(QKeySequence(key), self, activated=slot)
+
+    # ── Settings ─────────────────────────────────────────────────────────────
+    def _on_output(self, name: str) -> None:
+        self.config.set("audio_device", name)
+        set_output_device(name)
+        self._set_status(f"Le son est envoyé vers : {current_output_name()}")
+        self.reading.settings_changed()
+
+    def _load_settings(self) -> None:
+        cfg = self.config
+        set_output_device(cfg.get("audio_device", ""))
+        self.settings_panel.set_values(cfg)
+        self._refresh_voices()
+        self.transport.set_audio_values(int(cfg.get("speed", 100)), int(cfg.get("volume", 95)))
+        self.reader.set_font(int(cfg.get("font_size", theme.BOOK_SIZE)), bool(cfg.get("dyslexia_mode")))
+        self.settings_panel.setVisible(bool(cfg.get("settings_visible", False)))
+        self.transport.btn_settings.setChecked(self.settings_panel.isVisible())
+        geometry = cfg.get("window_geometry", "")
+        if geometry:
+            self.restoreGeometry(QByteArray.fromBase64(geometry.encode()))
+        else:
+            self.resize(1280, 800)
+
+    def _refresh_voices(self) -> None:
+        self.catalog.refresh()
+        lang = self.config.get("ui_language", "fr")
+        selected = self.catalog.default_voice(lang)
+        self.settings_panel.set_voices(self.catalog.ordered(lang), selected["id"] if selected else "",
+                                       self.config.get("voice_male_id", ""),
+                                       self.config.get("voice_female_id", ""))
+        self.btn_voice.setText(f"  Voix : {selected['name'].split(' — ')[0]}" if selected else "  Voix")
+
+    def _fill_voice_menu(self) -> None:
+        """Voices of the current language and personal voices, then voice tools."""
+        menu = self.voice_menu
+        menu.clear()
+        lang = self.config.get("ui_language", "fr")
+        current = self.catalog.default_voice(lang)
+        engine_label = None
+        for voice in self.catalog.ordered(lang):
+            if voice.get("language", "fr") != lang and not voice.get("is_custom"):
+                continue
+            engine = get_engine(voice["engine"])
+            if engine and engine.label != engine_label:
+                engine_label = engine.label
+                menu.addSection(engine_label)
+            slow = " (lente)" if voice.get("slow") else ""
+            slow += " (à installer)" if voice.get("to_install") else ""
+            action = menu.addAction(voice["name"] + slow)
+            action.setCheckable(True)
+            action.setChecked(bool(current) and voice["id"] == current["id"])
+            action.triggered.connect(lambda _=False, vid=voice["id"]: self._choose_voice(vid))
+        menu.addSeparator()
+        menu.addAction("Tester la voix", self.test_voice)
+        menu.addAction("Gérer, importer ou partager des voix…", self.manage_voices)
+
+    def _choose_voice(self, voice_id: str) -> None:
+        self._set_voice("selected_voice", voice_id)
+        self._refresh_voices()
+
+    def _set_voice(self, key: str, voice_id: str) -> None:
+        self.config.set(key, voice_id)
+        if key == "selected_voice":
+            voice = self.catalog.get(voice_id)
+            if voice:
+                self.config.set("tts_engine", voice["engine"])
+                self.btn_voice.setText(f"  Voix : {voice['name'].split(' — ')[0]}")
+        self.reading.settings_changed(immediate=(key == "selected_voice"))
+        if key == "selected_voice" and self.reading.state == "idle":
+            self.reading.preload()
+
+    def _set_audio(self, key: str, value: int) -> None:
+        self.config.set(key, value)
+        self.reading.settings_changed()
+
+    def _set_reading_option(self, key: str, value: bool) -> None:
+        self.config.set(key, value)
+        self.reading.settings_changed()
+
+    def _on_language(self, code: str) -> None:
+        self.config.set("ui_language", code)
+        self._refresh_voices()
+
+    def _apply_theme(self) -> None:
+        theme.register_fonts()
+        QApplication.instance().setFont(theme.ui_font())
+        theme.manager().apply(self.config.get("theme"), self.config.get("custom_colors"))
+
+    def _apply_stylesheet(self) -> None:
+        QApplication.instance().setStyleSheet(theme.manager().stylesheet())
+
+    def _on_theme(self, name: str) -> None:
+        self.config.set("theme", name)
+        theme.manager().apply(name, self.config.get("custom_colors"))
+
+    def _on_custom_color(self, key: str, color: str) -> None:
+        colors = dict(self.config.get("custom_colors") or {})
+        colors[key] = color
+        self.config.set("custom_colors", colors, save=False)
+        self._on_theme(theme.CUSTOM_THEME)
+
+    def _on_font_size(self, size: int) -> None:
+        self.config.set("font_size", size)
+        self.reader.set_font(size, bool(self.config.get("dyslexia_mode")))
+
+    def _on_dyslexia(self, enabled: bool) -> None:
+        self.config.set("dyslexia_mode", enabled)
+        self.reader.set_font(int(self.config.get("font_size")), enabled)
+
+    def change_font(self, delta: int) -> None:
+        """Ctrl+ / Ctrl−."""
+        size = max(12, min(40, int(self.config.get("font_size", theme.BOOK_SIZE)) + delta))
+        self.settings_panel.spin_font.setValue(size)
+
+    def reset_settings(self) -> None:
+        """« Paramètres d'origine »: speed ×1, volume 95 %, text 18 px, no dyslexia mode."""
+        self.transport.speed.setValue(100)
+        self.transport.volume.setValue(95)
+        self.settings_panel.spin_font.setValue(theme.BOOK_SIZE)
+        self.settings_panel.chk_dyslexia.setChecked(False)
+        self._set_status("Paramètres d'origine rétablis.")
+
+    # ── Updates ──────────────────────────────────────────────────────────────
+    def check_updates(self, silent: bool = False) -> None:
+        """Check GitHub Releases for a newer installer."""
+        if not GITHUB_REPO:
+            if not silent:
+                QMessageBox.information(
+                    self, "Mises à jour",
+                    f"Version actuelle : {APP_VERSION}.\n\n"
+                    "Pour activer les mises à jour automatiques, renseignez GITHUB_REPO "
+                    "dans laplume/__init__.py (ex. \"MonNom/LaPlumeLumineuse3\").")
+            return
+        if self._update_checker and self._update_checker.isRunning():
+            return
+        checker = UpdateChecker(GITHUB_REPO)
+        checker.update_available.connect(self._on_update_available)
+        if not silent:
+            checker.up_to_date.connect(lambda: QMessageBox.information(
+                self, "Mises à jour", f"Vous utilisez déjà la dernière version ({APP_VERSION})."))
+            checker.failed.connect(lambda msg: QMessageBox.warning(
+                self, "Mises à jour", f"Vérification impossible :\n{msg}"))
+        self._update_checker = checker
+        checker.start()
+
+    def _on_update_available(self, info: ReleaseInfo) -> None:
+        notes = f"\n\n{info.notes[:400]}" if info.notes else ""
+        answer = QMessageBox.question(
+            self, "Mise à jour disponible",
+            f"Une nouvelle version ({info.version}) est disponible (version actuelle : {APP_VERSION})."
+            f"{notes}\n\nTélécharger et installer maintenant ?")
+        if answer != QMessageBox.Yes:
+            return
+        progress = QProgressDialog("Téléchargement de la mise à jour…", "Annuler", 0, 100, self)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setAutoClose(True)
+        dl = UpdateDownloader(info)
+        dl.progress.connect(progress.setValue)
+        dl.downloaded.connect(lambda path: self._install_update(progress, path))
+        dl.failed.connect(lambda msg: (progress.close(), QMessageBox.warning(self, "Mise à jour", msg)))
+        progress.canceled.connect(dl.cancel)
+        self._update_downloader = dl
+        dl.start()
+        progress.exec()
+
+    def _install_update(self, progress: QProgressDialog, installer_path: str) -> None:
+        progress.close()
+        subprocess.Popen([installer_path])
+        self.close()
+
+    # ── Panels ───────────────────────────────────────────────────────────────
+    def _animate_panel(self, panel: QWidget, width: int, show: bool) -> None:
+        panel.setMinimumWidth(0)
+        anim = QPropertyAnimation(panel, b"maximumWidth", self)
+        anim.setDuration(theme.ANIMATION_MS)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        if show:
+            panel.setMaximumWidth(0)
+            panel.show()
+            anim.setStartValue(0)
+            anim.setEndValue(width)
+            anim.finished.connect(lambda: panel.setFixedWidth(width))
+        else:
+            anim.setStartValue(panel.width())
+            anim.setEndValue(0)
+            anim.finished.connect(panel.hide)
+        anim.start(QPropertyAnimation.DeleteWhenStopped)
+
+    def toggle_settings(self) -> None:
+        """Ctrl+, : show or hide the settings panel."""
+        show = not self.settings_panel.isVisible()
+        self._animate_panel(self.settings_panel, SettingsPanel.WIDTH, show)
+        self.transport.btn_settings.setChecked(show)
+        self.config.set("settings_visible", show)
+
+    def toggle_library(self) -> None:
+        """Ctrl+B : show or hide the library."""
+        self._animate_panel(self.library_panel, LibraryPanel.WIDTH, not self.library_panel.isVisible())
+
+    def _focus_search(self) -> None:
+        if not self.library_panel.isVisible():
+            self.toggle_library()
+        self.library_panel.focus_search()
+
+    # ── Library ──────────────────────────────────────────────────────────────
+    def add_files(self) -> None:
+        """« Ajouter des fichiers »."""
+        files, _ = QFileDialog.getOpenFileNames(self, "Ajouter des livres", "", FILE_DIALOG_FILTER)
+        self._add(files)
+
+    def add_folder(self) -> None:
+        """« Ajouter un dossier »."""
+        folder = QFileDialog.getExistingDirectory(self, "Ajouter un dossier de livres")
+        if folder:
+            self._add([folder])
+
+    def _add(self, paths: list[str]) -> None:
+        first = self.library.add_paths(paths) if paths else ""
+        if first and (not self.book or self.reading.state not in (PLAYING, PAUSED)):
+            self.open_book(first)
+
+    def open_book(self, path: str) -> None:
+        """Open a book from the library."""
+        path = self.library.library.find(path) or path
+        status = book_status(path)
+        if status != "ok":
+            self._set_status("Ce livre est sur un lecteur débranché. Branchez-le puis réessayez."
+                             if status == "unavailable" else "Fichier introuvable : il a été déplacé ou supprimé.")
+            return
+        self._save_position()
+        self.reading.stop()
+        self.library.open(path)
+
+    def open_neighbour(self, delta: int) -> None:
+        """Previous / next book."""
+        current = self.book.path if self.book else (self.library.library.current or "")
+        target = self.library.neighbour(current, delta)
+        if target:
+            self.open_book(target)
+
+    def _open_last_book(self) -> bool:
+        current = self.library.library.current
+        if current and book_status(current) == "ok":
+            self.open_book(current)
+            return True
+        return False
+
+    def _on_books_changed(self, infos: list) -> None:
+        self.library_panel.set_books(infos)
+        if self.book:
+            self.library_panel.set_current(self.book.path)
+
+    def _on_loading(self, path: str) -> None:
+        self.library_panel.set_current(path)
+        self.reader.show_message("Chargement du livre…")
+        self._set_status("")
+
+    def _on_book_loaded(self, book: LoadedBook) -> None:
+        self.book = book
+        meta = self.config.book_meta(book.path)
+        self.reader.set_book(book.text, meta.get("title") or pretty_title(Path(book.path).stem),
+                             book.segments[0].start if book.segments else -1)
+        position = self.library.library.position(book.path)
+        self.reading.set_book(book, position.chunk if position.total else 0)
+        self.transport.set_progress(position.chunk, max(1, len(book.segments)))
+        words = f"{book.word_count:,}".replace(",", " ")
+        resume = f" · reprise à {position.percent} %" if position.chunk else ""
+        self._set_status(f"{book.format_label} · {words} mots{resume}. Appuyez sur Espace pour lire.")
+
+    def _on_load_failed(self, path: str, message: str) -> None:
+        self.book = None
+        self.reading.set_book(None)
+        self.reader.show_message(f"Impossible d'ouvrir ce livre.\n\n{message}")
+
+    # ── Reading feedback ─────────────────────────────────────────────────────
+    def _on_state(self, state: str) -> None:
+        self.transport.set_playing(state in (PLAYING, PREPARING))
+        if state == PREPARING:
+            self._set_status("Préparation de la lecture vivante IA…")
+
+    def _on_segment(self, start: int, end: int, index: int) -> None:
+        self.reader.highlight(start, end, scroll=self.reading.state != "idle" or index > 0)
+        if self.book:
+            self.reader.set_chapter(self.book.analysis.chapter_at(start))
+
+    def _on_position(self, index: int, total: int) -> None:
+        self.transport.set_progress(index, total)
+        if self.book:
+            self.library.library.set_position(self.book.path, min(index, total - 1), total)
+
+    def _on_live_changed(self, active: bool) -> None:
+        self.btn_live.setChecked(active)
+        self.settings_panel.set_live_active(active)
+        self._set_status("Lecture vivante IA activée." if active else "Lecture simple.")
+
+    def _on_error(self, message: str) -> None:
+        self._set_status(message)
+        QMessageBox.warning(self, "Lecture impossible", message)
+
+    def _set_status(self, message: str) -> None:
+        self.status.setText(message)
+
+    def _save_position(self) -> None:
+        if self.book and self.reading.base:
+            index = self.reading.index
+            self.library.library.set_position(self.book.path, index, len(self.reading.base))
+            chapter = self.book.analysis.chapter_at(self.reading.base[min(index, len(self.reading.base) - 1)].start)
+            self.config.book_meta(self.book.path)["last_chapter"] = chapter
+            self.config.save()
+
+    # ── Voices ───────────────────────────────────────────────────────────────
+    def test_voice(self) -> None:
+        """« Tester la voix » (can be cancelled)."""
+        voice = self.catalog.get(self.config.get("selected_voice")) or self.catalog.default_voice()
+        if not voice:
+            self.settings_panel.set_testing(False, "Aucune voix disponible.")
+            return
+        self.cancel_voice_test()
+        worker = VoiceTestWorker(voice, int(self.config.get("speed", 100)) / 100,
+                                 int(self.config.get("volume", 95)) / 100)
+        worker.status.connect(lambda msg: self.settings_panel.set_testing(True, msg))
+        worker.done.connect(lambda msg: self.settings_panel.set_testing(False, msg))
+        worker.failed.connect(lambda msg: self.settings_panel.set_testing(False, msg))
+        for signal in (worker.status, worker.done, worker.failed):
+            signal.connect(self._set_status)
+        self._voice_test = worker
+        self.settings_panel.set_testing(True, "Test de la voix…")
+        worker.start()
+
+    def cancel_voice_test(self) -> None:
+        """Stop the running voice test."""
+        if self._voice_test and self._voice_test.isRunning():
+            self._voice_test.cancel()
+            self._voice_test.wait(500)
+        self.settings_panel.set_testing(False, "")
+
+    def manage_voices(self) -> None:
+        """« Gérer les voix… »."""
+        dialog = VoiceManagerDialog(self, self.config)
+        dialog.voices_changed.connect(self._refresh_voices)
+        dialog.exec()
+        self._refresh_voices()
+
+    def install_engine(self, engine_name: str) -> None:
+        """The chosen voice needs an engine that is not installed yet."""
+        engine = get_engine(engine_name)
+        if not engine:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Installer une voix")
+        box.setText(f"Cette voix utilise le moteur « {engine.label} », qui n'est pas encore installé "
+                    f"({getattr(engine, 'install_size', '')}).\n\nL'installer maintenant ? "
+                    "En attendant, vous pouvez lire avec Vivienne (en ligne).")
+        install = box.addButton("Installer", QMessageBox.AcceptRole)
+        online = box.addButton("Lire avec Vivienne", QMessageBox.ActionRole)
+        box.addButton("Annuler", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is install:
+            dialog = EngineInstallDialog(self, engine)
+            dialog.exec()
+            self._refresh_voices()
+            if dialog.success:
+                self.reading.play()
+        elif box.clickedButton() is online:
+            self._choose_voice("EDGE::fr-FR-VivienneMultilingualNeural")
+            self.reading.play()
+
+    # ── Drag & drop, closing ─────────────────────────────────────────────────
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (Qt API)
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        self._add([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._save_position()
+        self.cancel_voice_test()
+        self.reading.shutdown()
+        self.library.wait_all()
+        self.config.set("window_geometry", bytes(self.saveGeometry().toBase64()).decode())
+        event.accept()

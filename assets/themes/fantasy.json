@@ -1,0 +1,18 @@
+{
+  "name": "Fantasy",
+  "dark": true,
+  "tokens": {
+    "bg": "#12101A",
+    "surface": "#1A1724",
+    "surface_alt": "#231F31",
+    "border": "#342E47",
+    "text": "#ECE6D6",
+    "text_muted": "#B2A98F",
+    "accent": "#D4A64A",
+    "accent_text": "#1A1408",
+    "highlight": "#3B3323",
+    "success": "#7FC98F",
+    "warning": "#E9B65A",
+    "error": "#EE8A7C"
+  }
+}

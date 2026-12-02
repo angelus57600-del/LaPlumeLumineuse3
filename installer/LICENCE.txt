@@ -1,0 +1,24 @@
+LA PLUME — LA LISEUSE
+Logiciel propriétaire
+Copyright © 2026 Angelus Lu — Tous droits réservés
+
+CONTRAT DE LICENCE UTILISATEUR FINAL
+
+Ce logiciel et son contenu (code, voix, interface, design) sont la propriété
+exclusive d'Angelus Lu et sont protégés par les lois sur le droit d'auteur.
+
+AUTORISÉ :
+  - Utiliser ce logiciel sur vos appareils personnels.
+  - Faire une copie de sauvegarde pour usage personnel.
+
+INTERDIT :
+  - Copier, redistribuer ou partager ce logiciel sans autorisation écrite.
+  - Décompiler, désassembler ou tenter d'extraire le code source.
+  - Vendre, louer ou sous-licencier ce logiciel à des tiers.
+  - Supprimer ou modifier les mentions de copyright.
+
+Toute violation de ce contrat engage la responsabilité civile et pénale
+de son auteur conformément aux lois françaises et européennes sur le
+droit d'auteur (Code de la Propriété Intellectuelle).
+
+Contact : angelus57600@gmail.com

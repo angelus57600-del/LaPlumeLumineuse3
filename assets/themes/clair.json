@@ -1,0 +1,18 @@
+{
+  "name": "Clair",
+  "dark": false,
+  "tokens": {
+    "bg": "#F7F5F1",
+    "surface": "#FFFFFF",
+    "surface_alt": "#EFECE6",
+    "border": "#DDD7CD",
+    "text": "#1F1B16",
+    "text_muted": "#5F574D",
+    "accent": "#2F5DA8",
+    "accent_text": "#FFFFFF",
+    "highlight": "#FBE7B0",
+    "success": "#2E7D4F",
+    "warning": "#8A5A00",
+    "error": "#B3261E"
+  }
+}

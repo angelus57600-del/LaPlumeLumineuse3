@@ -1,0 +1,18 @@
+{
+  "name": "Parchemin",
+  "dark": false,
+  "tokens": {
+    "bg": "#F1E7D0",
+    "surface": "#F8F1E1",
+    "surface_alt": "#E9DCC0",
+    "border": "#D6C6A2",
+    "text": "#2E2418",
+    "text_muted": "#5B4A33",
+    "accent": "#7A4B22",
+    "accent_text": "#FFF8EC",
+    "highlight": "#EBD69E",
+    "success": "#3D6B35",
+    "warning": "#7A5200",
+    "error": "#9E2B1F"
+  }
+}

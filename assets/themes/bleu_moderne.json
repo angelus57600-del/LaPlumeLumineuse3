@@ -1,0 +1,18 @@
+{
+  "name": "Bleu moderne",
+  "dark": true,
+  "tokens": {
+    "bg": "#0B1422",
+    "surface": "#11203A",
+    "surface_alt": "#172B4A",
+    "border": "#22395E",
+    "text": "#DCEBFA",
+    "text_muted": "#9DB4CF",
+    "accent": "#4DB3FF",
+    "accent_text": "#06121F",
+    "highlight": "#1D3E66",
+    "success": "#5FD1A0",
+    "warning": "#F2C26B",
+    "error": "#FF8F86"
+  }
+}

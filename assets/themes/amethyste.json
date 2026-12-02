@@ -1,0 +1,18 @@
+{
+  "name": "Améthyste",
+  "dark": true,
+  "tokens": {
+    "bg": "#0F0C1B",
+    "surface": "#16122A",
+    "surface_alt": "#201A3A",
+    "border": "#2D2650",
+    "text": "#ECE8F7",
+    "text_muted": "#A69FC6",
+    "accent": "#9B7BF7",
+    "accent_text": "#120C24",
+    "highlight": "#2F2658",
+    "success": "#6FCF97",
+    "warning": "#E8C26A",
+    "error": "#F08A8A"
+  }
+}

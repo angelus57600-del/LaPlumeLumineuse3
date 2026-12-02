@@ -1,0 +1,189 @@
+"""Common interface shared by every speech engine.
+
+Reading, voice test and audio export all go through :class:`Engine`, so a
+new engine only has to implement :meth:`Engine.synthesize`.
+
+A *voice* is a plain dict (kept JSON-compatible with v2):
+    {"id", "name", "engine", "language", "gender", "path", "config_path",
+     "voice_id", "speaker_wav", "is_custom"}
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import tempfile
+import threading
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+Audio = tuple[np.ndarray, int]
+
+
+@dataclass
+class SynthRequest:
+    """What to say and how."""
+
+    text: str
+    speed: float = 1.0           # 1.0 = normal
+    volume: float = 0.95         # 0..2
+    pitch: str = "+0Hz"          # Edge-style pitch offset
+    emotion: str = ""
+    language: str = "fr"
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
+class EngineError(RuntimeError):
+    """Readable error raised by an engine (shown to the user as is)."""
+
+
+class Engine(ABC):
+    """Base class of every speech engine."""
+
+    name: str = ""
+    label: str = ""
+    online: bool = False         # needs internet
+    slow: bool = False           # never chosen automatically (cloned voice)
+    paid: bool = False
+    max_chars: int = 550
+    speed_range: tuple[float, float] = (0.25, 4.0)
+    module: str = ""             # python module that must be importable
+
+    def available(self) -> bool:
+        """True when the engine's library is installed."""
+        return not self.module or importlib.util.find_spec(self.module) is not None
+
+    def unavailable_reason(self) -> str:
+        """Message shown when :meth:`available` is False."""
+        return f"Le moteur {self.label} n'est pas installé."
+
+    def system_voices(self) -> list[dict]:
+        """Voices provided by the engine itself (custom voices come from config)."""
+        return []
+
+    def clamp_speed(self, speed: float) -> float:
+        """Keep the speed inside what the engine supports."""
+        low, high = self.speed_range
+        return max(low, min(high, speed))
+
+    @abstractmethod
+    def synthesize(self, voice: dict, request: SynthRequest) -> Audio:
+        """Return (mono float32 audio in -1..1, sample rate)."""
+
+    def warm_up(self, voice: dict) -> None:
+        """Optional: prepare a voice in advance (load model, cache speaker)."""
+
+
+# ── Registry ─────────────────────────────────────────────────────────────────
+_ENGINES: dict[str, Engine] = {}
+
+
+def register(engine: Engine) -> Engine:
+    """Add an engine instance to the registry."""
+    _ENGINES[engine.name] = engine
+    return engine
+
+
+def get_engine(name: str) -> Engine | None:
+    """Engine by name."""
+    _load_builtin_engines()
+    return _ENGINES.get(name)
+
+
+ENGINE_ORDER = ("edge", "pocket", "kyutai", "piper")
+
+
+def all_engines() -> list[Engine]:
+    """Every registered engine, in display order."""
+    _load_builtin_engines()
+    rank = {name: i for i, name in enumerate(ENGINE_ORDER)}
+    return sorted(_ENGINES.values(), key=lambda e: rank.get(e.name, 99))
+
+
+_BUILTINS_LOADED = False
+
+
+def _load_builtin_engines() -> None:
+    global _BUILTINS_LOADED
+    if _BUILTINS_LOADED:
+        return
+    _BUILTINS_LOADED = True
+    import importlib
+    for module in ("piper", "edge", "natural"):
+        importlib.import_module(f"{__package__}.{module}")   # each module registers itself
+
+
+# ── Audio helpers ────────────────────────────────────────────────────────────
+def smooth_audio(audio: np.ndarray, sr: int, fade_ms: int = 8) -> np.ndarray:
+    """Apply gentle fade-in/out and soft RMS loudness levelling for natural flow."""
+    if len(audio) == 0 or sr <= 0:
+        return audio
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    audio = audio.copy()
+    rms = float(np.sqrt(np.mean(audio * audio)))
+    if 0.008 < rms < 0.25:
+        gain = min(2.2, 0.14 / rms)
+        peak = float(np.max(np.abs(audio)))
+        if peak * gain > 0.92:
+            gain = 0.92 / peak
+        audio *= gain
+    fade = min(int(sr * fade_ms / 1000), len(audio) // 4)
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        audio[:fade] *= ramp
+        audio[-fade:] *= ramp[::-1]
+    return audio
+
+
+def finish_audio(audio: np.ndarray, volume: float) -> np.ndarray:
+    """Mono float32, volume applied once, clipped to -1..1."""
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    return np.clip(audio * float(volume), -1.0, 1.0).astype(np.float32)
+
+
+def trim_silence(audio: np.ndarray, sr: int, threshold: float = 0.005, keep_ms: int = 30) -> np.ndarray:
+    """Cut leading/trailing silence added by engines while keeping a brief natural tail."""
+    if len(audio) == 0:
+        return audio
+    mask = np.abs(audio) > threshold
+    if not np.any(mask):
+        return audio
+    keep = max(1, int(sr * keep_ms / 1000))
+    first = max(0, int(np.argmax(mask)) - keep)
+    last = min(len(audio), len(audio) - int(np.argmax(mask[::-1])) + keep)
+    return audio[first:last]
+
+
+def add_pause(audio: np.ndarray, sr: int, seconds: float) -> np.ndarray:
+    """Append *seconds* of silence."""
+    if seconds <= 0:
+        return audio
+    return np.concatenate([audio, np.zeros(int(sr * seconds), dtype=np.float32)])
+
+
+def decode_audio_file(path: str) -> Audio:
+    """Read an MP3/WAV file produced by an online engine."""
+    import soundfile as sf
+    audio, sr = sf.read(path, dtype="float32", always_2d=False)
+    return audio, int(sr)
+
+
+def temp_audio_path(suffix: str = ".mp3") -> str:
+    """Create an empty temporary file and return its path (caller deletes it)."""
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix="laplume_")
+    os.close(fd)
+    return path
+
+
+def remove_quietly(path: str) -> None:
+    """Delete a temporary file, ignoring errors."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
