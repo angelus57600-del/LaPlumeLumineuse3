@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFileD
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressDialog, QToolButton, QVBoxLayout, QWidget)
 
-from laplume import APP_NAME, APP_VERSION, GITHUB_REPO
+from laplume import APP_NAME, APP_VERSION, GITHUB_REPO, short_version
 from laplume.core.book import LoadedBook
 from laplume.core.extraction import FILE_DIALOG_FILTER
 from laplume.storage.config import Config
@@ -73,7 +73,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} {APP_VERSION.split('.')[0]}")
+        self.setWindowTitle(f"{APP_NAME} v{short_version()}")
         self.setMinimumSize(980, 620)
         self.config = Config()
         self.catalog = VoiceCatalog(self.config)

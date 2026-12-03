@@ -4,10 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .analysis import BookAnalysis, analyze_book
+from .analysis import BookAnalysis, analyze_book, detect_emotion
+from .characters import parse_book_characters
 from .cleaning import prepare_book_text
 from .extraction import read_file
-from .segmentation import Segment, make_segments
+from .segmentation import Segment
 
 
 @dataclass
@@ -18,6 +19,7 @@ class LoadedBook:
     text: str
     segments: list[Segment]
     analysis: BookAnalysis
+    mode: str = "auto"
 
     @property
     def word_count(self) -> int:
@@ -32,5 +34,7 @@ class LoadedBook:
 
 def load_book(path: str) -> LoadedBook:
     """Read and prepare a book. Raises on unreadable files."""
-    text = prepare_book_text(read_file(path))
-    return LoadedBook(path, text, make_segments(text), analyze_book(text))
+    prepared = prepare_book_text(read_file(path))
+    parsed = parse_book_characters(prepared, detect_emotion)
+    analysis = analyze_book(parsed.display_text, characters_override=parsed.characters)
+    return LoadedBook(path, parsed.display_text, parsed.segments, analysis, mode=parsed.mode)

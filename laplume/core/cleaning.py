@@ -77,6 +77,9 @@ def clean_extracted_text(raw: str) -> str:
         lines = [ln for ln in lines if ln and not SKIP_LINE.match(ln)]
         if not lines:
             continue
+        if any(ln.lower().startswith("#personnages") for ln in lines):
+            result.append("\n".join(lines))
+            continue
         separated: list[tuple[str, bool]] = []
         buffer: list[str] = []
         for line in lines:
@@ -106,7 +109,7 @@ def _join_lines(content: str) -> list[str]:
     for line in sub_lines:
         if not buf:
             buf = line
-        elif PHRASE_END.search(buf):
+        elif line.startswith("[") or PHRASE_END.search(buf):
             sentences.append(buf)
             buf = line
         else:

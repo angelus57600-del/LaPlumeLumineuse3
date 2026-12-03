@@ -62,18 +62,32 @@ class BookActions:
                 self.window.reader.title.setText(meta.get("title") or Path(path).stem)
 
     def characters(self, path: str) -> None:
-        """Fiche personnages with optional voice per character."""
+        """Fiche personnages with narrator + per-character voices, merges & ignores."""
         book = self._book(path)
         if not book:
             return
         meta = self.window.config.book_meta(path)
-        dialog = CharacterSheetDialog(self.window, book.analysis.characters, self.window.catalog,
-                                      meta.get("character_voices", {}),
-                                      self.window.config.get("ui_language", "fr"), self._title(path),
-                                      meta.get("character_designs", {}), can_design=False)
+        dialog = CharacterSheetDialog(
+            self.window,
+            book.analysis.characters,
+            self.window.catalog,
+            meta.get("character_voices", {}),
+            self.window.config.get("ui_language", "fr"),
+            self._title(path),
+            narrator_voice=meta.get("narrator_voice", ""),
+            genders=meta.get("character_genders", {}),
+            merges=meta.get("character_merges", {}),
+            ignored=meta.get("character_ignored", []),
+            segments=book.segments,
+            custom_characters=meta.get("custom_characters", {}),
+        )
         if dialog.exec():
+            meta["narrator_voice"] = dialog.narrator_voice()
             meta["character_voices"] = dialog.choices()
-            meta["character_designs"] = dialog.designs()
+            meta["character_genders"] = dialog.genders()
+            meta["character_merges"] = dialog.merges()
+            meta["character_ignored"] = dialog.ignored()
+            meta["custom_characters"] = dialog.custom_characters()
             self.window.config.save()
             self.window.reading.settings_changed()
 

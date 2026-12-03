@@ -69,10 +69,20 @@ class ReadingController(QObject):
                              language=self.config.get("ui_language", "fr"))
 
     def resolver(self) -> VoiceResolver:
-        """Voice resolver built from the current voice settings."""
+        """Voice resolver built from the current voice settings and per-book character choices."""
         main = self.catalog.default_voice(self.config.get("ui_language", "fr"))
-        return VoiceResolver(self.catalog, main["id"] if main else "",
-                             self.config.get("voice_male_id", ""), self.config.get("voice_female_id", ""))
+        meta = self.config.book_meta(self.book.path) if self.book else {}
+        return VoiceResolver(
+            self.catalog,
+            main["id"] if main else "",
+            self.config.get("voice_male_id", ""),
+            self.config.get("voice_female_id", ""),
+            narrator_id=meta.get("narrator_voice", ""),
+            character_voices=meta.get("character_voices", {}),
+            character_genders=meta.get("character_genders", {}),
+            character_merges=meta.get("character_merges", {}),
+            character_ignored=set(meta.get("character_ignored", [])),
+        )
 
     def settings_changed(self, immediate: bool = False) -> None:
         """Speed, volume, voice or interpretation changed: always applies.
@@ -325,7 +335,11 @@ class ReadingController(QObject):
         preparer = LiveReadingPreparer(self.base, set(book.analysis.characters), self.catalog,
                                        resolver.main_voice_id, resolver.male_id, resolver.female_id,
                                        meta.get("character_voices", {}), self.config.get("ui_language", "fr"),
-                                       meta.get("character_designs", {}), book.path)
+                                       meta.get("character_designs", {}), book.path,
+                                       narrator_id=meta.get("narrator_voice", ""),
+                                       character_genders=meta.get("character_genders", {}),
+                                       character_merges=meta.get("character_merges", {}),
+                                       character_ignored=set(meta.get("character_ignored", [])))
         preparer.status.connect(self.status.emit)
         preparer.ready.connect(lambda segs, stats, p=preparer: self._on_live_ready(segs, stats, p))
         preparer.failed.connect(lambda msg, p=preparer: self._on_live_failed(msg, p))

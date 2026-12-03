@@ -5,7 +5,7 @@ from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QVBoxLayout, QWidget
 
-from laplume import APP_NAME, APP_VERSION
+from laplume import APP_NAME, short_version
 from laplume.storage import paths
 from laplume.ui import theme
 
@@ -44,7 +44,7 @@ class SplashScreen(QWidget):
         )
         layout.addWidget(title)
 
-        subtitle = QLabel(f"LIRE  ·  ÉCOUTER  ·  EXPORTER  ·  v{APP_VERSION.split('.')[0]}")
+        subtitle = QLabel(f"LIRE  ·  ÉCOUTER  ·  EXPORTER  ·  v{short_version()}")
         subtitle.setAlignment(Qt.AlignCenter)
         subtitle.setStyleSheet(
             "color: #B49BF7; font-size: 11px; font-weight: 600; "

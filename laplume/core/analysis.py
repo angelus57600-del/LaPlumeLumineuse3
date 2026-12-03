@@ -103,7 +103,7 @@ def is_plausible_character(name: str, lowercase_words: Counter) -> bool:
     return lowercase_words[words[0].lower()] < 2
 
 
-def analyze_book(clean_text: str) -> BookAnalysis:
+def analyze_book(clean_text: str, characters_override: dict[str, dict] | None = None) -> BookAnalysis:
     """Chapters (never the table of contents), characters, summary."""
     paragraphs: list[tuple[str, int]] = []
     cursor = 0
@@ -134,7 +134,10 @@ def analyze_book(clean_text: str) -> BookAnalysis:
             emotion = detect_emotion(para)
             if emotion:
                 info["emotions"][emotion] = info["emotions"].get(emotion, 0) + 1
-    result.characters = {k: v for k, v in counts.items() if v["count"] >= MIN_CHARACTER_LINES}
+    if characters_override is not None:
+        result.characters = dict(characters_override)
+    else:
+        result.characters = {k: v for k, v in counts.items() if v["count"] >= MIN_CHARACTER_LINES}
 
     readable = [p for p, _ in paragraphs if not is_skippable(p)]
     result.summary = " ".join(readable[:3])[:600]

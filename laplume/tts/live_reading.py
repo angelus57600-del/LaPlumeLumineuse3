@@ -24,35 +24,47 @@ log = logging.getLogger(__name__)
 def assign_voices(segments: list[Segment], analyzed: list[dict], catalog: VoiceCatalog,
                   main_voice_id: str, male_id: str, female_id: str,
                   character_voices: dict[str, str], language: str = "fr",
-                  designs: dict[str, str] | None = None, book: str = "") -> tuple[list[Segment], dict]:
-    """Return copies of *segments* with a forced voice and emotion in ``meta``.
-
-    - narration: main voice, or a fast voice when the main voice is cloned;
-    - dialogue: the character's chosen voice, else male/female voice, else the
-      main voice — but never the cloned voice unless it was chosen explicitly.
-    """
+                  designs: dict[str, str] | None = None, book: str = "",
+                  narrator_id: str = "",
+                  character_genders: dict[str, str] | None = None,
+                  character_merges: dict[str, str] | None = None,
+                  character_ignored: set[str] | None = None) -> tuple[list[Segment], dict]:
+    """Return copies of *segments* with a forced voice and emotion in ``meta``."""
     fast = catalog.fast_voice(language)
-    main = catalog.get(main_voice_id) or fast
+    main = catalog.get(narrator_id) or catalog.get(main_voice_id) or fast
     narrator = fast if (main and catalog.is_slow(main["id"]) and fast) else main
+    genders = character_genders or {}
+    merges = character_merges or {}
+    ignored = character_ignored or set()
     stats = {"narrateur_rapide": bool(narrator is not main), "voix_personnages": 0}
     out: list[Segment] = []
     for seg, info in zip(segments, analyzed):
-        if info["type"] == "narration":
+        seg_type = seg.meta.get("type") or info["type"]
+        raw_sp = seg.meta.get("speaker") or info["speaker"]
+        speaker = merges.get(raw_sp, raw_sp)
+        if seg_type == "narration" or speaker == NARRATOR:
             voice = narrator
+            speaker = NARRATOR
+        elif speaker in ignored or speaker == "Inconnu":
+            gender = seg.meta.get("gender") or info["gender"]
+            gender_id = male_id if gender == "M" else female_id if gender == "F" else ""
+            voice = catalog.get(gender_id) or main
         else:
-            chosen = catalog.get(character_voices.get(info["speaker"], ""))
-            if not chosen and designs and designs.get(info["speaker"]):
-                chosen = _designed(catalog, book, info["speaker"], designs[info["speaker"]])
+            chosen = catalog.get(character_voices.get(speaker, ""))
+            if not chosen and designs and designs.get(speaker):
+                chosen = _designed(catalog, book, speaker, designs[speaker])
             if chosen:
                 voice = chosen
                 stats["voix_personnages"] += 1
             else:
-                gender_id = male_id if info["gender"] == "M" else female_id if info["gender"] == "F" else ""
+                g_val = genders.get(speaker) or seg.meta.get("gender") or info["gender"]
+                gender_id = male_id if g_val == "M" else female_id if g_val == "F" else ""
                 voice = catalog.get(gender_id) or main
                 if voice and catalog.is_slow(voice["id"]) and voice["id"] != gender_id:
                     voice = fast or voice           # automatic rule never picks the cloned voice
-        meta = {**seg.meta, "type": info["type"], "speaker": info["speaker"] or NARRATOR,
-                "emotion": info["emotion"], "voice_id": voice["id"] if voice else "",
+        meta = {**seg.meta, "type": seg_type, "speaker": speaker or NARRATOR,
+                "emotion": seg.meta.get("emotion") or info["emotion"],
+                "voice_id": voice["id"] if voice else "",
                 "force_voice": bool(voice)}
         out.append(replace(seg, meta=meta))
     return out, stats
@@ -73,11 +85,16 @@ class LiveReadingPreparer(QThread):
     def __init__(self, segments: list[Segment], characters: set[str], catalog: VoiceCatalog,
                  main_voice_id: str, male_id: str, female_id: str,
                  character_voices: dict[str, str], language: str,
-                 designs: dict[str, str] | None = None, book: str = "") -> None:
+                 designs: dict[str, str] | None = None, book: str = "",
+                 narrator_id: str = "",
+                 character_genders: dict[str, str] | None = None,
+                 character_merges: dict[str, str] | None = None,
+                 character_ignored: set[str] | None = None) -> None:
         super().__init__()
         self._args = (segments, characters, catalog, main_voice_id, male_id, female_id,
                       character_voices, language)
         self._designs, self._book = designs or {}, book
+        self._extra = (narrator_id, character_genders or {}, character_merges or {}, character_ignored or set())
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -90,8 +107,11 @@ class LiveReadingPreparer(QThread):
             self.status.emit("Analyse du texte…")
             analyzed = analyze_for_live_reading(segments, characters)
             self.status.emit("Attribution des voix…")
+            narrator_id, genders, merges, ignored = self._extra
             live, stats = assign_voices(segments, analyzed, catalog, main_id, male_id, female_id,
-                                        choices, language, self._designs, self._book)
+                                        choices, language, self._designs, self._book,
+                                        narrator_id=narrator_id, character_genders=genders,
+                                        character_merges=merges, character_ignored=ignored)
             live = split_segments(live, CLONED_VOICE_SEGMENT_CHARS,
                                   lambda s: catalog.is_slow(s.meta.get("voice_id", "")))
             if not self._cancelled:

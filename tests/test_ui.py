@@ -25,7 +25,7 @@ def test_notes_dialog_opens_and_returns_values(app):
 def test_help_dialog_opens_with_ai_prompt(app):
     from laplume.ui.dialogs.help_dialog import HelpDialog
     dialog = HelpDialog(None)
-    assert "Prénom : Texte de la réplique" in dialog.prompt_box.toPlainText()
+    assert "RÈGLE DE FORMATAGE" in dialog.prompt_box.toPlainText()
     dialog.close()
 
 

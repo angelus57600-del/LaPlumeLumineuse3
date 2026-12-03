@@ -32,23 +32,56 @@ class VoiceResolver:
     """Resolve the voice and prosody of each segment."""
 
     def __init__(self, catalog: VoiceCatalog, main_voice_id: str, male_id: str = "",
-                 female_id: str = "") -> None:
+                 female_id: str = "", narrator_id: str = "",
+                 character_voices: dict[str, str] | None = None,
+                 character_genders: dict[str, str] | None = None,
+                 character_merges: dict[str, str] | None = None,
+                 character_ignored: set[str] | None = None) -> None:
         self.catalog = catalog
         self.main_voice_id = main_voice_id
         self.male_id = male_id
         self.female_id = female_id
+        self.narrator_id = narrator_id
+        self.character_voices = dict(character_voices or {})
+        self.character_genders = dict(character_genders or {})
+        self.character_merges = dict(character_merges or {})
+        self.character_ignored = set(character_ignored or set())
 
     def main_voice(self) -> dict | None:
-        """The voice chosen in the settings (or a fallback)."""
-        return self.catalog.get(self.main_voice_id) or self.catalog.fast_voice()
+        """The narrator/main voice chosen for the book or settings (or a fallback)."""
+        return (self.catalog.get(self.narrator_id)
+                or self.catalog.get(self.main_voice_id)
+                or self.catalog.fast_voice())
+
+    def _canonical_speaker(self, speaker: str) -> str:
+        seen: set[str] = set()
+        cur = speaker
+        while cur in self.character_merges and cur not in seen:
+            seen.add(cur)
+            cur = self.character_merges[cur]
+        return cur
 
     def voice_for(self, seg: Segment) -> dict | None:
-        """Voice of one segment (live meta first, then the automatic rule)."""
+        """Voice of one segment (live meta, per-character sheet, then gender/narrator)."""
         forced = self.catalog.get(seg.meta.get("voice_id", "")) if seg.meta.get("force_voice") else None
         if forced:
             return forced
-        if is_dialogue(seg.text):
-            gender = detect_speaker_gender(seg.text)
+        seg_type = seg.meta.get("type", "")
+        raw_speaker = seg.meta.get("speaker") or seg.speaker
+        speaker = self._canonical_speaker(raw_speaker) if raw_speaker else ""
+        if seg_type == "narration" or speaker == "Narrateur":
+            return self.main_voice()
+        if speaker and speaker not in self.character_ignored and speaker != "Inconnu":
+            chosen = self.catalog.get(self.character_voices.get(speaker, ""))
+            if chosen:
+                return chosen
+            g_override = self.character_genders.get(speaker, "")
+            if g_override in ("M", "F"):
+                gv = self.catalog.get(self.male_id if g_override == "M" else self.female_id)
+                if gv:
+                    return gv
+        if seg_type == "dialogue" or is_dialogue(seg.text):
+            gender = seg.meta.get("gender") or detect_speaker_gender(seg.text)
             gender_voice = self.catalog.get(self.male_id if gender == "M" else
                                             self.female_id if gender == "F" else "")
             if gender_voice:
