@@ -96,7 +96,7 @@ def get_engine(name: str) -> Engine | None:
     return _ENGINES.get(name)
 
 
-ENGINE_ORDER = ("piper", "edge", "pocket", "kyutai")
+ENGINE_ORDER = ("piper", "edge", "pocket", "kyutai", "clone")
 
 
 def all_engines() -> list[Engine]:

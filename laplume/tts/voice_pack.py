@@ -51,9 +51,9 @@ def import_voice(source: Path) -> dict:
         with zipfile.ZipFile(source) as pack:
             meta = json.loads(pack.read("voice.json").decode("utf-8"))
             engine = meta.get("engine", "")
-            if engine not in ("chatterbox", "piper", "edge", "elevenlabs"):
+            if engine not in ("chatterbox", "clone", "piper", "edge", "elevenlabs"):
                 raise VoicePackError("Type de voix inconnu dans ce fichier.")
-            folder = paths.RECORDED_VOICES_DIR if engine == "chatterbox" else paths.USER_PIPER_DIR
+            folder = paths.RECORDED_VOICES_DIR if engine in ("chatterbox", "clone") else paths.USER_PIPER_DIR
             folder.mkdir(parents=True, exist_ok=True)
             voice = {k: meta[k] for k in SHARED_FIELDS if meta.get(k)}
             for key, file_name in (meta.get("files") or {}).items():
@@ -65,7 +65,8 @@ def import_voice(source: Path) -> dict:
                 voice[key] = paths.to_portable(dest)
     except (zipfile.BadZipFile, KeyError, ValueError) as exc:
         raise VoicePackError(f"Ce fichier n'est pas une voix La Plume Lumineuse valide ({exc}).") from exc
-    prefix = {"chatterbox": "CHATTERBOX", "piper": "PIPER", "edge": "EDGE", "elevenlabs": "EL"}[voice["engine"]]
+    prefix = {"chatterbox": "CHATTERBOX", "clone": "CLONE", "piper": "PIPER", "edge": "EDGE",
+              "elevenlabs": "EL"}[voice["engine"]]
     if voice["engine"] == "piper" and voice.get("path"):
         ident = Path(voice["path"].replace("\\", "/")).stem
     else:

@@ -55,7 +55,8 @@
 | **Piper (local)** | **Siwis** (féminine, par défaut), **Tom** (masculin), **Sophie** (`upmc`) | **Aucune** | Modèles `.onnx` embarqués dans `voices/piper_models/`, prêts dès l'installation. |
 | **Microsoft Edge** | Vivienne, Rémy, Denise, Henri, Éloïse, Charline, Gérard, Ariane, Sylvie, Jean | Requise | Voix en ligne gratuites ; bascule automatique vers Piper en cas de coupure. |
 | **Pocket TTS** | Estelle, Cosette, Fantine, Marius, Jean, Paul | Pour l'installation initiale | Moteur neuronal local sur processeur (installable à la demande). |
-| **Kyutai TTS** | Fabien, Claire | Pour l'installation initiale | Moteur neuronal local sur carte graphique NVIDIA (installable à la demande). |
+| **Kyutai TTS** | Fabien, Claire | Pour l'installation initiale | Moteur neuronal local sur carte graphique NVIDIA. |
+| **Clonage vocal (GPU NVIDIA)** | **Votre propre voix enregistrée** | Pour l'installation initiale | Enregistrez 10–20 s au micro ou importez un fichier audio via *Gérer les voix* (Chatterbox Multilingual sur CUDA). |
 
 ---
 

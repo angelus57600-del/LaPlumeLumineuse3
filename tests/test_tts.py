@@ -66,7 +66,7 @@ def test_resolver_standard_rules():
 def test_removed_engines_not_registered():
     from laplume.tts.base import all_engines, get_engine
     names = {e.name for e in all_engines()}
-    assert names == {"edge", "pocket", "kyutai", "piper"}
+    assert names == {"edge", "pocket", "kyutai", "piper", "clone"}
     assert get_engine("qwen") is None
     assert get_engine("chatterbox") is None
     assert get_engine("elevenlabs") is None
@@ -222,3 +222,22 @@ def test_clamp_speed_and_voice_test_worker():
     assert worker.speed == 1.1
     assert worker.text == "Réplique test"
     worker.cancel()
+
+
+def test_clone_custom_voice_payload_and_pack(user_dir, tmp_path):
+    from laplume.storage import paths
+    from laplume.tts.base import SynthRequest, get_engine
+    from laplume.tts.voice_pack import export_voice, import_voice
+
+    wav = paths.RECORDED_VOICES_DIR / "Ma_voix.wav"
+    wav.write_bytes(b"RIFF....WAVE")
+    voice = {"id": "CLONE::Ma_voix", "name": "Ma voix", "engine": "clone",
+             "gender": "femme", "language": "fr", "speaker_wav": paths.to_portable(wav)}
+    payload = get_engine("clone").payload(voice, SynthRequest("Bonjour"))
+    assert payload["voice"]["speaker_wav"] == str(wav)
+
+    pack = export_voice(voice, tmp_path / "partage", author="Test")
+    wav.unlink()
+    imported = import_voice(pack)
+    assert imported["engine"] == "clone" and imported["id"].startswith("CLONE::")
+    assert (paths.RECORDED_VOICES_DIR / "Ma_voix_Ma_voix.wav").exists() or (paths.RECORDED_VOICES_DIR / "Ma_voix.wav").exists()

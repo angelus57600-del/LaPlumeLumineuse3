@@ -148,7 +148,42 @@ class Kyutai:
         return {"sr": model.mimi.sample_rate}
 
 
-ADAPTERS = {"selftest": SelfTest, "pocket": Pocket, "kyutai": Kyutai}
+class Clone:
+    """Chatterbox Multilingual — clones any recorded WAV on NVIDIA GPU."""
+
+    def __init__(self) -> None:
+        self.model = None
+
+    def _load(self):
+        if self.model is None:
+            import perth
+            import torch
+            if getattr(perth, "PerthImplicitWatermarker", None) is None:
+                perth.PerthImplicitWatermarker = lambda: type(
+                    "NoWatermark", (), {"apply_watermark": lambda _self, wav, sample_rate=None: wav}
+                )()
+            from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.model = ChatterboxMultilingualTTS.from_pretrained(device=device)
+        return self.model
+
+    def download(self, _req: dict) -> dict:
+        self._load()
+        return {}
+
+    def synth(self, req: dict) -> dict:
+        from pathlib import Path
+        model = self._load()
+        speaker_wav = req["voice"].get("speaker_wav", "")
+        if not speaker_wav or not Path(speaker_wav).exists():
+            raise RuntimeError(f"Échantillon vocal introuvable : {speaker_wav}")
+        lang = (req.get("language") or "fr").split("-")[0].lower()
+        audio = model.generate(req["text"], audio_prompt_path=speaker_wav, language_id=lang)
+        write_array(req["out"], audio, model.sr)
+        return {"sr": model.sr}
+
+
+ADAPTERS = {"selftest": SelfTest, "pocket": Pocket, "kyutai": Kyutai, "clone": Clone}
 
 
 def serve(engine_name: str) -> None:

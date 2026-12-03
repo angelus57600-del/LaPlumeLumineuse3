@@ -16,7 +16,7 @@ from . import paths
 
 log = logging.getLogger(__name__)
 
-VOICE_ENGINES = ("piper", "edge")   # engines that can hold custom voices
+VOICE_ENGINES = ("piper", "edge", "clone")   # engines that can hold custom voices
 
 THEME_NAMES = ("Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
                "Émeraude", "Rubis", "Soleil", "Personnalisé")
