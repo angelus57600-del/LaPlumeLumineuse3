@@ -1,0 +1,18 @@
+{
+  "name": "Émeraude",
+  "dark": true,
+  "tokens": {
+    "bg": "#0B1714",
+    "surface": "#11221D",
+    "surface_alt": "#183029",
+    "border": "#24473D",
+    "text": "#E6F4EF",
+    "text_muted": "#9BC0B3",
+    "accent": "#4CD4A9",
+    "accent_text": "#081C15",
+    "highlight": "#1C3D32",
+    "success": "#6FCF97",
+    "warning": "#E8C26A",
+    "error": "#F08A8A"
+  }
+}

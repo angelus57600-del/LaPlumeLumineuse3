@@ -106,6 +106,39 @@ def logo_pixmap(size: int) -> QPixmap:
     return scaled
 
 
+def swatch_icon(bg: str, accent: str | None = None, size: int = 16) -> QIcon:
+    """Crisp HiDPI rounded colour swatch (two-tone when *accent* is provided)."""
+    icon = QIcon()
+    for scale in (1, 2):
+        px = size * scale
+        pixmap = QPixmap(QSize(px, px))
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        margin = max(1, scale)
+        rect = pixmap.rect().adjusted(margin, margin, -margin, -margin)
+        if accent:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(rect, 4 * scale, 4 * scale)
+            half = rect.adjusted(rect.width() // 2, 0, 0, 0)
+            painter.setBrush(QColor(accent))
+            painter.drawRoundedRect(half, 3 * scale, 3 * scale)
+        else:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(rect, 4 * scale, 4 * scale)
+        border = QColor("#FFFFFF") if QColor(bg).lightness() < 128 else QColor("#000000")
+        border.setAlpha(70)
+        painter.setPen(border)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect, 4 * scale, 4 * scale)
+        painter.end()
+        pixmap.setDevicePixelRatio(scale)
+        icon.addPixmap(pixmap)
+    return icon
+
+
 class ThemeManager(QObject):
     """Holds the current theme and notifies widgets when it changes."""
 
@@ -121,8 +154,20 @@ class ThemeManager(QObject):
     @property
     def names(self) -> list[str]:
         """Theme names for the menu (custom colours last)."""
-        order = ["Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne"]
-        return [n for n in order if n in self.themes] + [CUSTOM_THEME]
+        order = ["Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
+                 "Émeraude", "Rubis", "Soleil"]
+        known = [n for n in order if n in self.themes]
+        extras = [n for n in sorted(self.themes) if n not in order]
+        return known + extras + [CUSTOM_THEME]
+
+    def theme_colors(self, name: str, custom_colors: dict | None = None) -> tuple[str, str]:
+        """Return ``(bg, accent)`` hex colours for a theme name."""
+        if name == CUSTOM_THEME:
+            base = self.themes.get("Nuit") or next(iter(self.themes.values()))
+            merged = {**base.tokens, **(custom_colors or {})}
+            return merged["bg"], merged["accent"]
+        t = self.themes.get(name) or self.current
+        return t["bg"], t["accent"]
 
     def apply(self, name: str, custom_colors: dict | None = None) -> None:
         """Switch theme; « Personnalisé » starts from Nuit and overrides colours."""

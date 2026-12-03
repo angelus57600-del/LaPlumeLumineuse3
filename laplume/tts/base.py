@@ -66,7 +66,11 @@ class Engine(ABC):
     def clamp_speed(self, speed: float) -> float:
         """Keep the speed inside what the engine supports."""
         low, high = self.speed_range
-        return max(low, min(high, speed))
+        try:
+            value = float(speed)
+        except (TypeError, ValueError):
+            value = 1.0
+        return max(low, min(high, value))
 
     @abstractmethod
     def synthesize(self, voice: dict, request: SynthRequest) -> Audio:
@@ -92,7 +96,7 @@ def get_engine(name: str) -> Engine | None:
     return _ENGINES.get(name)
 
 
-ENGINE_ORDER = ("edge", "pocket", "kyutai", "piper")
+ENGINE_ORDER = ("piper", "edge", "pocket", "kyutai")
 
 
 def all_engines() -> list[Engine]:

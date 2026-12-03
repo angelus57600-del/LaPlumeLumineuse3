@@ -18,11 +18,12 @@ log = logging.getLogger(__name__)
 
 VOICE_ENGINES = ("piper", "edge")   # engines that can hold custom voices
 
-THEME_NAMES = ("Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne", "Personnalisé")
+THEME_NAMES = ("Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
+               "Émeraude", "Rubis", "Soleil", "Personnalisé")
 DEFAULT_THEME = "Améthyste"
 
 DEFAULTS: dict[str, Any] = {
-    "tts_engine": "edge",
+    "tts_engine": "piper",
     "selected_voice": "",
     "voice_male_id": "",
     "voice_female_id": "",

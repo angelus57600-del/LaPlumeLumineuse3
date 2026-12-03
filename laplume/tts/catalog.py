@@ -15,10 +15,10 @@ LANGUAGES: list[tuple[str, str]] = [
     ("Chinois (mandarin)", "zh-CN"),
 ]
 # Engines used for the fast narrator voice / automatic fallback, in order.
-FAST_ENGINE_ORDER = ("edge", "pocket", "kyutai", "piper")
+FAST_ENGINE_ORDER = ("piper", "pocket", "kyutai", "edge")
 GPU_ONLY_ENGINES = ("kyutai",)
 # Most natural free voice per language, used until the user picks one.
-NATURAL_DEFAULTS = {"fr": "EDGE::fr-FR-VivienneMultilingualNeural", "en-US": "EDGE::en-US-JennyNeural",
+NATURAL_DEFAULTS = {"fr": "PIPER::fr_FR-siwis-medium", "en-US": "EDGE::en-US-JennyNeural",
                     "en-GB": "EDGE::en-GB-SoniaNeural", "de": "EDGE::de-DE-KatjaNeural",
                     "es": "EDGE::es-ES-ElenaNeural", "it": "EDGE::it-IT-ElsaNeural"}
 
@@ -91,8 +91,7 @@ class VoiceCatalog:
             engine_rank = [e.name for e in all_engines()].index(v["engine"]) if get_engine(v["engine"]) else 99
             return (0 if not language or v.get("language", "fr") == language else 1, engine_rank,
                     v.get("name", ""))
-        # The bundled Piper voice is only the automatic offline fallback: not offered.
-        offered = [v for v in self.voices.values() if v.get("is_custom") or v["engine"] != "piper"]
+        offered = list(self.voices.values())
         return sorted(offered, key=key)
 
     def fast_voice(self, language: str = "fr") -> dict | None:

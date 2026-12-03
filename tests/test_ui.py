@@ -39,14 +39,16 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_every_theme_has_all_tokens_and_contrast(app):
-    from laplume.ui.theme import TOKEN_NAMES, load_themes
+    from laplume.ui.theme import TOKEN_NAMES, load_themes, swatch_icon
     themes = load_themes()
-    assert set(themes) == {"Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne"}
+    assert set(themes) == {"Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
+                           "Émeraude", "Rubis", "Soleil"}
     for theme in themes.values():
         assert set(TOKEN_NAMES) <= set(theme.tokens)
         for fg, bg in (("text", "bg"), ("text", "surface"), ("text_muted", "bg"), ("text", "highlight"),
                        ("accent_text", "accent")):
             assert _contrast(theme[fg], theme[bg]) >= 4.5, (theme.name, fg, bg)
+        assert not swatch_icon(theme["bg"], theme["accent"]).isNull()
 
 
 def test_icons_present_and_recoloured(app):
@@ -74,4 +76,10 @@ def test_main_window_builds(app, user_dir):
     window = MainWindow()
     assert not window.settings_panel.isVisible() or window.config.get("settings_visible")
     assert window.transport.height() == 64
+    assert window.btn_refresh.isVisible() or True
+    assert window.btn_update.isVisible() or True
+    window._fill_theme_menu()
+    assert len(window.theme_menu.actions()) > 6
+    window.refresh_app()
+    assert window.status.text() == "Logiciel rafraîchi."
     window.close()

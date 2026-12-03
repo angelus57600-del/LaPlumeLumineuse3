@@ -1,0 +1,18 @@
+{
+  "name": "Soleil",
+  "dark": false,
+  "tokens": {
+    "bg": "#FFF9EC",
+    "surface": "#FFF3D9",
+    "surface_alt": "#F7E6C4",
+    "border": "#DFC89E",
+    "text": "#2B2111",
+    "text_muted": "#695434",
+    "accent": "#C85A17",
+    "accent_text": "#FFFFFF",
+    "highlight": "#FCE0B0",
+    "success": "#2E7D32",
+    "warning": "#B26A00",
+    "error": "#C62828"
+  }
+}

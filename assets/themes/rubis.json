@@ -1,0 +1,18 @@
+{
+  "name": "Rubis",
+  "dark": true,
+  "tokens": {
+    "bg": "#190D12",
+    "surface": "#24131A",
+    "surface_alt": "#311B24",
+    "border": "#4A2836",
+    "text": "#F7EAEF",
+    "text_muted": "#C8A2B0",
+    "accent": "#F06A8A",
+    "accent_text": "#1F080E",
+    "highlight": "#45202E",
+    "success": "#6FCF97",
+    "warning": "#E8C26A",
+    "error": "#FF8A8A"
+  }
+}

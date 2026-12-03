@@ -154,7 +154,10 @@ class SettingsPanel(QWidget):
 
     def _appearance_tab(self) -> QFrame:
         self.combo_theme = QComboBox()
-        self.combo_theme.addItems(theme.manager().names)
+        mgr = theme.manager()
+        for name in mgr.names:
+            bg, accent = mgr.theme_colors(name)
+            self.combo_theme.addItem(theme.swatch_icon(bg, accent), name)
         self.combo_theme.currentTextChanged.connect(self.theme_changed)
         colors = QWidget()
         row = QHBoxLayout(colors)

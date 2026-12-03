@@ -128,12 +128,14 @@ def test_default_voice_is_natural(user_dir):
     catalog = VoiceCatalog(Config())
     from laplume.tts.isolated import has_nvidia_gpu
     voice = catalog.default_voice("fr")
-    assert voice["id"] == "EDGE::fr-FR-VivienneMultilingualNeural"
+    assert voice["id"] == "PIPER::fr_FR-siwis-medium"
+    ordered_ids = {v["id"] for v in catalog.ordered("fr")}
+    assert {"PIPER::fr_FR-siwis-medium", "PIPER::fr_FR-tom-medium", "PIPER::fr_FR-upmc-medium"} <= ordered_ids
     assert (catalog.get("KYUTAI::fabien") is not None) == has_nvidia_gpu()
     assert catalog.get("QWEN::Vivian") is None
     assert catalog.needs_install(voice) or catalog.is_usable(voice)
     offline = catalog.offline_voice()
-    assert offline is None or offline["engine"] in ("pocket", "piper")
+    assert offline is not None and offline["engine"] in ("pocket", "piper")
 
 
 def test_isolated_worker_round_trip(user_dir, tmp_path, monkeypatch):
@@ -206,3 +208,17 @@ def test_audio_cache_round_trip_and_eviction():
     assert sr == 24000 and len(got) == 1500 and np.allclose(got, clip, atol=1e-3)
     cache.put(k2, clip, 24000)  # exceeds 5000 bytes -> evicts k1
     assert cache.get(k1) is None and cache.get(k2) is not None
+
+
+def test_clamp_speed_and_voice_test_worker():
+    from laplume.tts.base import get_engine
+    from laplume.tts.voice_test import VoiceTestWorker
+
+    edge = get_engine("edge")
+    assert edge.clamp_speed("1.2") == 1.2
+    assert edge.clamp_speed("invalid") == 1.0
+
+    worker = VoiceTestWorker({"id": "EDGE::fr-FR-DeniseNeural", "engine": "edge"}, speed=1.1, text="Réplique test")
+    assert worker.speed == 1.1
+    assert worker.text == "Réplique test"
+    worker.cancel()

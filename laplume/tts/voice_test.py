@@ -18,9 +18,12 @@ class VoiceTestWorker(QThread):
     failed = Signal(str)
     status = Signal(str)
 
-    def __init__(self, voice: dict, speed: float = 1.0, volume: float = 0.95) -> None:
+    def __init__(self, voice: dict, speed: float = 1.0, volume: float = 0.95, text: str | None = None) -> None:
         super().__init__()
-        self.voice, self.speed, self.volume = voice, speed, volume
+        self.voice = voice
+        self.speed = float(speed)
+        self.volume = float(volume)
+        self.text = (text or "").strip() or TEST_SENTENCE
         self._stop = threading.Event()
         self._player = AudioPlayer()
 
@@ -28,6 +31,10 @@ class VoiceTestWorker(QThread):
         """Stop synthesis/playback as soon as possible."""
         self._stop.set()
         self._player.stop()
+
+    def stop(self) -> None:
+        """Alias for :meth:`cancel`."""
+        self.cancel()
 
     def run(self) -> None:
         engine = get_engine(self.voice.get("engine", ""))
@@ -40,7 +47,7 @@ class VoiceTestWorker(QThread):
             self.status.emit("Test de la voix…")
         try:
             audio, sr = engine.synthesize(self.voice, SynthRequest(
-                TEST_SENTENCE, speed=self.speed, volume=self.volume, stop=self._stop))
+                self.text, speed=self.speed, volume=self.volume, stop=self._stop))
             if self._stop.is_set():
                 self.done.emit("Test annulé.")
                 return

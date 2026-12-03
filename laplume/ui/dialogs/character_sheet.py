@@ -241,16 +241,19 @@ class CharacterSheetDialog(Dialog):
             QMessageBox.information(self, "Tester", "Cette voix n'est pas encore installée.")
             return
         if self._tester and self._tester.isRunning():
-            self._tester.stop()
+            self._tester.cancel()
             self._tester.wait(1000)
-        worker = VoiceTestWorker(voice, text)
+        cfg = getattr(self.parent(), "config", None)
+        speed = int(cfg.get("speed", 100)) / 100 if cfg else 1.0
+        volume = int(cfg.get("volume", 95)) / 100 if cfg else 0.95
+        worker = VoiceTestWorker(voice, speed=speed, volume=volume, text=text)
         worker.failed.connect(lambda msg: QMessageBox.warning(self, "Test impossible", msg))
         self._tester = worker
         worker.start()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._tester and self._tester.isRunning():
-            self._tester.stop()
+            self._tester.cancel()
             self._tester.wait(1000)
         super().closeEvent(event)
 

@@ -8,8 +8,8 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QHBoxLayout,
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressDialog, QToolButton, QVBoxLayout, QWidget)
 
@@ -95,8 +95,6 @@ class MainWindow(QMainWindow):
         self.library.notify()
         if not self._open_last_book():
             self.reading.preload()
-        if GITHUB_REPO:
-            QTimer.singleShot(3500, lambda: self.check_updates(silent=True))
 
     # ── Layout ───────────────────────────────────────────────────────────────
     def _build(self) -> None:
@@ -200,7 +198,19 @@ class MainWindow(QMainWindow):
         self.btn_help.setObjectName("VoicePill")
         self.btn_help.clicked.connect(self.open_help)
         row.addWidget(self.btn_help)
-        self.btn_theme = IconButton("palette", "Changer le thème visuel", size=18)
+        self.btn_refresh = IconButton("rotate-ccw", "Rafraîchir tout le logiciel en cas de problème (F5)",
+                                      text="Rafraîchir", flat=False, size=18)
+        self.btn_refresh.setObjectName("VoicePill")
+        self.btn_refresh.clicked.connect(self.refresh_app)
+        row.addWidget(self.btn_refresh)
+        self.btn_update = IconButton("download", "Vérifier et installer une mise à jour manuellement",
+                                     text="Mise à jour", flat=False, size=18)
+        self.btn_update.setObjectName("VoicePill")
+        self.btn_update.clicked.connect(lambda: self.check_updates(silent=False))
+        row.addWidget(self.btn_update)
+        self.btn_theme = IconButton("palette", "Choisir un thème visuel et ses couleurs",
+                                    text="Thème", flat=False, size=18)
+        self.btn_theme.setObjectName("VoicePill")
         self.btn_theme.setPopupMode(QToolButton.InstantPopup)
         self.theme_menu = QMenu(self.btn_theme)
         self.theme_menu.aboutToShow.connect(self._fill_theme_menu)
@@ -218,12 +228,25 @@ class MainWindow(QMainWindow):
     def _fill_theme_menu(self) -> None:
         menu = self.theme_menu
         menu.clear()
-        current = self.config.get("theme", theme.manager().current.name)
-        for name in theme.manager().names:
-            action = menu.addAction(name)
+        mgr = theme.manager()
+        current = self.config.get("theme", mgr.current.name)
+        custom = self.config.get("custom_colors") or {}
+        for name in mgr.names:
+            bg, accent = mgr.theme_colors(name, custom)
+            action = menu.addAction(theme.swatch_icon(bg, accent), name)
             action.setCheckable(True)
             action.setChecked(name == current)
             action.triggered.connect(lambda _=False, n=name: self._select_theme_from_header(n))
+        menu.addSeparator()
+        color_menu = menu.addMenu("Couleurs personnalisées")
+        for key, label in theme.CUSTOMIZABLE.items():
+            hex_color = custom.get(key) or mgr.token(key)
+            act = color_menu.addAction(theme.swatch_icon(hex_color), f"{label}…")
+            act.triggered.connect(lambda _=False, k=key: self._pick_custom_color_from_header(k))
+        if custom:
+            color_menu.addSeparator()
+            reset_act = color_menu.addAction("Réinitialiser les couleurs")
+            reset_act.triggered.connect(self._reset_custom_colors)
 
     def _select_theme_from_header(self, name: str) -> None:
         self._on_theme(name)
@@ -232,6 +255,20 @@ class MainWindow(QMainWindow):
             self.settings_panel.combo_theme.blockSignals(True)
             self.settings_panel.combo_theme.setCurrentIndex(idx)
             self.settings_panel.combo_theme.blockSignals(False)
+
+    def _pick_custom_color_from_header(self, key: str) -> None:
+        custom = dict(self.config.get("custom_colors") or {})
+        current = QColor(custom.get(key) or theme.manager().token(key))
+        color = QColorDialog.getColor(current, self, f"Couleur : {theme.CUSTOMIZABLE[key].lower()}")
+        if not color.isValid():
+            return
+        self._on_custom_color(key, color.name())
+        self.settings_panel.set_values(self.config)
+
+    def _reset_custom_colors(self) -> None:
+        self.config.set("custom_colors", {})
+        self._select_theme_from_header(theme.manager().themes and "Améthyste" or theme.manager().current.name)
+        self.settings_panel.set_values(self.config)
 
     def _connect(self) -> None:
         lib, rd, tp, sp = self.library_panel, self.reading, self.transport, self.settings_panel
@@ -290,7 +327,7 @@ class MainWindow(QMainWindow):
             QKeySequence.ZoomIn: lambda: self.change_font(+1), "Ctrl+=": lambda: self.change_font(+1),
             QKeySequence.ZoomOut: lambda: self.change_font(-1),
             "Ctrl+F": self._focus_search, "Ctrl+,": self.toggle_settings, "Ctrl+B": self.toggle_library,
-            "Ctrl+O": self.add_files, "F1": self.open_help,
+            "Ctrl+O": self.add_files, "F1": self.open_help, "F5": self.refresh_app,
         }
         for key, slot in bindings.items():
             QShortcut(QKeySequence(key), self, activated=slot)
@@ -420,6 +457,22 @@ class MainWindow(QMainWindow):
         """Open the character detection & live reading guide."""
         HelpDialog(self).exec()
 
+    def refresh_app(self) -> None:
+        """Stop active playback/tasks and reload UI, voices, library and current book."""
+        self.cancel_voice_test()
+        self.reading.stop()
+        theme.manager()._icon_cache.clear()
+        self._apply_theme()
+        self._apply_stylesheet()
+        self._refresh_voices()
+        self.library.notify()
+        if self.book and book_status(self.book.path) == "ok":
+            self._save_position()
+            self.library.open(self.book.path)
+        else:
+            self.reading.preload()
+        self._set_status("Logiciel rafraîchi.")
+
     # ── Updates ──────────────────────────────────────────────────────────────
     def check_updates(self, silent: bool = False) -> None:
         """Check GitHub Releases for a newer installer."""
@@ -432,14 +485,25 @@ class MainWindow(QMainWindow):
                     "dans laplume/__init__.py (ex. \"MonNom/LaPlumeLumineuse3\").")
             return
         if self._update_checker and self._update_checker.isRunning():
+            if not silent:
+                self._set_status("Vérification des mises à jour déjà en cours…")
             return
+        if not silent:
+            self._set_status("Vérification des mises à jour…")
+            self.btn_update.setEnabled(False)
         checker = UpdateChecker(GITHUB_REPO)
         checker.update_available.connect(self._on_update_available)
+        checker.finished.connect(lambda: self.btn_update.setEnabled(True))
         if not silent:
-            checker.up_to_date.connect(lambda: QMessageBox.information(
-                self, "Mises à jour", f"Vous utilisez déjà la dernière version ({APP_VERSION})."))
-            checker.failed.connect(lambda msg: QMessageBox.warning(
-                self, "Mises à jour", f"Vérification impossible :\n{msg}"))
+            checker.up_to_date.connect(lambda: (
+                self._set_status(f"À jour (v{APP_VERSION})."),
+                QMessageBox.information(
+                    self, "Mises à jour", f"Vous utilisez déjà la dernière version ({APP_VERSION})."),
+            ))
+            checker.failed.connect(lambda msg: (
+                self._set_status("Vérification des mises à jour impossible."),
+                QMessageBox.warning(self, "Mises à jour", f"Vérification impossible :\n{msg}"),
+            ))
         self._update_checker = checker
         checker.start()
 
