@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="La Plume Lumineuse" width="140" />
 </p>
 
-<h1 align="center">La Plume Lumineuse — Plume 3.2</h1>
+<h1 align="center">La Plume Lumineuse — Plume 3.3</h1>
 
 <p align="center">
   Liseuse audio intelligente (PySide6) : lire, écouter avec des voix 100 % gratuites et naturelles, et exporter en livre audio.
@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest">
-    <strong>Télécharger Plume 3.2 — Installateur Windows (.exe)</strong>
+    <strong>Télécharger Plume 3.3 — Installateur Windows (.exe)</strong>
   </a>
 </p>
 
@@ -28,7 +28,7 @@
 
 ---
 
-## Nouveautés de Plume 3.2
+## Nouveautés de Plume 3.3
 
 - **Détection automatique & mode balisé des personnages** (`laplume/core/characters.py`) :
   - Détecte automatiquement qui parle dans un roman (même quand la réplique suit la narration dans un même paragraphe), déduit le genre (`homme` / `femme`), fusionne les variantes (`le capitaine Personnage A` → `Personnage A`), et gère l'alternance à deux.
@@ -62,7 +62,7 @@
 
 ## Téléchargement & Installation (Windows)
 
-- **Plume 3.2 (Installateur Windows)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
+- **Plume 3.3 (Installateur Windows)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
 - L'installateur remplace proprement toute ancienne version tout en conservant votre bibliothèque et vos réglages (`%APPDATA%\LaPlumeLumineuse`).
 
 ## Lancer depuis les sources
