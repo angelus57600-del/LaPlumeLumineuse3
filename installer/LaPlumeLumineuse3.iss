@@ -2,7 +2,7 @@
 ; Construit par build\compile.bat (ne pas compiler seul : build\python et build\dist doivent exister).
 
 #define AppName "La Plume Lumineuse"
-#define AppVersion "3.3.0"
+#define AppVersion "3.2.0"
 #define AppExe "La Plume Lumineuse.exe"
 #define Root ".."
 

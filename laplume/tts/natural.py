@@ -1,8 +1,6 @@
 """Natural local voices: Pocket TTS (CPU) and Kyutai TTS (GPU)."""
 from __future__ import annotations
 
-from laplume.storage import paths
-
 from .base import EngineError, SynthRequest, register
 from .isolated import IsolatedEngine
 
@@ -65,22 +63,5 @@ class KyutaiEngine(IsolatedEngine):
         ]
 
 
-class VoiceCloneEngine(IsolatedEngine):
-    """Zero-shot voice cloning on NVIDIA GPU from any recorded WAV sample."""
-
-    name = "clone"
-    label = "Voix clonée (GPU NVIDIA)"
-    env = "clone"
-    max_chars = 280
-    speed_range = (1.0, 1.0)
-
-    def payload(self, voice: dict, request: SynthRequest) -> dict:
-        v = dict(voice)
-        if v.get("speaker_wav"):
-            v["speaker_wav"] = paths.from_portable(v["speaker_wav"])
-        return {"voice": v, "language": request.language or "fr"}
-
-
 POCKET = register(PocketEngine())
 KYUTAI = register(KyutaiEngine())
-CLONE = register(VoiceCloneEngine())

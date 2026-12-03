@@ -83,18 +83,3 @@ def test_main_window_builds(app, user_dir):
     window.refresh_app()
     assert window.status.text() == "Logiciel rafraîchi."
     window.close()
-
-
-def test_voice_recorder_dialog_opens_and_accepts_audio(app, user_dir):
-    import numpy as np
-    from laplume.ui.dialogs.voice_recorder import SAMPLE_RATE, VoiceRecorderDialog
-
-    dlg = VoiceRecorderDialog(None)
-    dlg.edit_name.setText("Ma Voix Test")
-    dlg._set_audio(np.zeros(SAMPLE_RATE * 3, dtype=np.float32), SAMPLE_RATE)
-    assert dlg._save_btn.isEnabled()
-    dlg.accept()
-    assert dlg.voice_data is not None
-    assert dlg.voice_data["engine"] == "clone"
-    assert dlg.voice_data["speaker_wav"].endswith("Ma_Voix_Test.wav")
-    dlg.close()

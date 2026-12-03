@@ -45,8 +45,6 @@ ENVIRONMENTS: dict[str, EnvSpec] = {
     # The "+cu126" local version exists only on the PyTorch index: the CUDA build is guaranteed.
     "gpu": EnvSpec("gpu", ["moshi", "torch==2.9.1+cu126", "torchaudio==2.9.1+cu126"],
                    "https://download.pytorch.org/whl/cu126", "environ 2 Go, plus les modèles", ["kyutai"]),
-    "clone": EnvSpec("clone", ["chatterbox-tts==0.1.7", "torch==2.6.0+cu126", "torchaudio==2.6.0+cu126"],
-                     "https://download.pytorch.org/whl/cu126", "environ 2,5 Go", ["clone"]),
     # On Windows, the PyPI build of PyTorch is the processor-only one.
     "cpu": EnvSpec("cpu", ["pocket-tts", "torch"], "", "environ 400 Mo", ["pocket"]),
 }

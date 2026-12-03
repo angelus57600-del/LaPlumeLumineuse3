@@ -11,16 +11,12 @@ from PySide6.QtWidgets import (QDialogButtonBox, QFileDialog, QGridLayout, QInpu
 
 from laplume.storage import paths
 from laplume.storage.config import VOICE_ENGINES, Config
-from laplume.tts.base import get_engine
-from laplume.tts.isolated import has_nvidia_gpu
 from laplume.tts.voice_pack import EXTENSION, VoicePackError, export_voice, import_voice
 
 from .base import Dialog
-from .engine_install import EngineInstallDialog
 from .piper_download import PiperDownloadDialog
-from .voice_recorder import VoiceRecorderDialog
 
-ENGINE_NAMES = {"piper": "Piper", "edge": "Edge", "clone": "Clonage (GPU NVIDIA)"}
+ENGINE_NAMES = {"piper": "Piper", "edge": "Edge"}
 GENDERS = ["homme", "femme", "neutre"]
 
 
@@ -56,8 +52,7 @@ class VoiceManagerDialog(Dialog):
         self.body.addLayout(manage)
 
         grid = QGridLayout()
-        actions = (("Enregistrer ma voix (GPU NVIDIA)…", self._record_kyutai),
-                   ("Télécharger des voix Piper…", self._download_piper),
+        actions = (("Télécharger des voix Piper…", self._download_piper),
                    ("Ajouter une voix Piper (.onnx)…", self._add_piper),
                    ("Ajouter une voix Edge…", self._add_edge))
         for index, (label, slot) in enumerate(actions):
@@ -154,31 +149,6 @@ class VoiceManagerDialog(Dialog):
     def _ask_gender(self, title: str) -> str:
         gender, ok = QInputDialog.getItem(self, title, "Genre de la voix :", GENDERS, 0, False)
         return gender if ok else ""
-
-    def _record_kyutai(self) -> None:
-        if not has_nvidia_gpu():
-            QMessageBox.information(
-                self, "Carte NVIDIA requise",
-                "Le clonage vocal utilise une carte graphique NVIDIA (CUDA).\n\n"
-                "Aucune carte NVIDIA n'a été détectée sur cet ordinateur. "
-                "Vous pouvez utiliser les voix Piper hors connexion à la place.",
-            )
-            return
-        dialog = VoiceRecorderDialog(self)
-        if not dialog.exec() or not dialog.voice_data:
-            return
-        self._store("clone", dialog.voice_data)
-        engine = get_engine("clone")
-        if engine and not engine.available():
-            answer = QMessageBox.question(
-                self, "Installer le moteur GPU NVIDIA",
-                f"La voix « {dialog.voice_data['name']} » est enregistrée.\n\n"
-                f"Le moteur de clonage vocal (GPU NVIDIA, {getattr(engine, 'install_size', '')}) n'est pas encore installé.\n"
-                "L'installer maintenant ?",
-            )
-            if answer == QMessageBox.Yes:
-                EngineInstallDialog(self, engine).exec()
-                self.voices_changed.emit()
 
     def _download_piper(self) -> None:
         dialog = PiperDownloadDialog(self)

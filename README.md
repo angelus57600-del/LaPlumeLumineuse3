@@ -2,7 +2,7 @@
   <img src="assets/logo.png" alt="La Plume Lumineuse" width="140" />
 </p>
 
-<h1 align="center">La Plume Lumineuse — Plume 3.3</h1>
+<h1 align="center">La Plume Lumineuse — Plume 3.2</h1>
 
 <p align="center">
   Liseuse audio intelligente (PySide6) : lire, écouter avec des voix 100 % gratuites et naturelles, et exporter en livre audio.
@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest">
-    <strong>Télécharger Plume 3.3 — Installateur Windows (.exe)</strong>
+    <strong>Télécharger Plume 3.2 — Installateur Windows (.exe)</strong>
   </a>
 </p>
 
@@ -28,7 +28,7 @@
 
 ---
 
-## Nouveautés de Plume 3.3
+## Nouveautés de Plume 3.2
 
 - **Détection automatique & mode balisé des personnages** (`laplume/core/characters.py`) :
   - Détecte automatiquement qui parle dans un roman (même quand la réplique suit la narration dans un même paragraphe), déduit le genre (`homme` / `femme`), fusionne les variantes (`le capitaine Personnage A` → `Personnage A`), et gère l'alternance à deux.
@@ -55,14 +55,13 @@
 | **Piper (local)** | **Siwis** (féminine, par défaut), **Tom** (masculin), **Sophie** (`upmc`) | **Aucune** | Modèles `.onnx` embarqués dans `voices/piper_models/`, prêts dès l'installation. |
 | **Microsoft Edge** | Vivienne, Rémy, Denise, Henri, Éloïse, Charline, Gérard, Ariane, Sylvie, Jean | Requise | Voix en ligne gratuites ; bascule automatique vers Piper en cas de coupure. |
 | **Pocket TTS** | Estelle, Cosette, Fantine, Marius, Jean, Paul | Pour l'installation initiale | Moteur neuronal local sur processeur (installable à la demande). |
-| **Kyutai TTS** | Fabien, Claire | Pour l'installation initiale | Moteur neuronal local sur carte graphique NVIDIA. |
-| **Clonage vocal (GPU NVIDIA)** | **Votre propre voix enregistrée** | Pour l'installation initiale | Enregistrez 10–20 s au micro ou importez un fichier audio via *Gérer les voix* (Chatterbox Multilingual sur CUDA). |
+| **Kyutai TTS** | Fabien, Claire | Pour l'installation initiale | Moteur neuronal local sur carte graphique NVIDIA (installable à la demande). |
 
 ---
 
 ## Téléchargement & Installation (Windows)
 
-- **Plume 3.3 (Installateur Windows)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
+- **Plume 3.2 (Installateur Windows)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
 - L'installateur remplace proprement toute ancienne version tout en conservant votre bibliothèque et vos réglages (`%APPDATA%\LaPlumeLumineuse`).
 
 ## Lancer depuis les sources
