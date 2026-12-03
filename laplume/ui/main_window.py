@@ -24,6 +24,7 @@ from laplume.tts.voice_test import VoiceTestWorker
 from laplume.ui import theme
 from laplume.ui.book_actions import BookActions
 from laplume.ui.dialogs.engine_install import EngineInstallDialog
+from laplume.ui.dialogs.help_dialog import HelpDialog
 from laplume.tts.base import get_engine
 from laplume.tts.player import current_output_name, set_output_device
 from laplume.ui.dialogs.voice_manager import VoiceManagerDialog
@@ -194,6 +195,11 @@ class MainWindow(QMainWindow):
         titles.addWidget(tagline)
         row.addLayout(titles)
         row.addStretch()
+        self.btn_help = IconButton("book-open-text", "Aide : détection automatique des personnages (F1)",
+                                   text="Aide", flat=False, size=18)
+        self.btn_help.setObjectName("VoicePill")
+        self.btn_help.clicked.connect(self.open_help)
+        row.addWidget(self.btn_help)
         self.btn_theme = IconButton("palette", "Changer le thème visuel", size=18)
         self.btn_theme.setPopupMode(QToolButton.InstantPopup)
         self.theme_menu = QMenu(self.btn_theme)
@@ -284,7 +290,7 @@ class MainWindow(QMainWindow):
             QKeySequence.ZoomIn: lambda: self.change_font(+1), "Ctrl+=": lambda: self.change_font(+1),
             QKeySequence.ZoomOut: lambda: self.change_font(-1),
             "Ctrl+F": self._focus_search, "Ctrl+,": self.toggle_settings, "Ctrl+B": self.toggle_library,
-            "Ctrl+O": self.add_files,
+            "Ctrl+O": self.add_files, "F1": self.open_help,
         }
         for key, slot in bindings.items():
             QShortcut(QKeySequence(key), self, activated=slot)
@@ -409,6 +415,10 @@ class MainWindow(QMainWindow):
         self.settings_panel.spin_font.setValue(theme.BOOK_SIZE)
         self.settings_panel.chk_dyslexia.setChecked(False)
         self._set_status("Paramètres d'origine rétablis.")
+
+    def open_help(self) -> None:
+        """Open the character detection & live reading guide."""
+        HelpDialog(self).exec()
 
     # ── Updates ──────────────────────────────────────────────────────────────
     def check_updates(self, silent: bool = False) -> None:

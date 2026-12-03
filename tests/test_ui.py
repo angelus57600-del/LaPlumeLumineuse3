@@ -22,6 +22,13 @@ def test_notes_dialog_opens_and_returns_values(app):
     assert values["favorite"] is True and values["notes"] == "Super"
 
 
+def test_help_dialog_opens_with_ai_prompt(app):
+    from laplume.ui.dialogs.help_dialog import HelpDialog
+    dialog = HelpDialog(None)
+    assert "Prénom : Texte de la réplique" in dialog.prompt_box.toPlainText()
+    dialog.close()
+
+
 def _contrast(a: str, b: str) -> float:
     def lum(h: str) -> float:
         c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]

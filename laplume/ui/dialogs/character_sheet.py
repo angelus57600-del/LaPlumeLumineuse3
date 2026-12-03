@@ -6,12 +6,13 @@ listed (marked « lente ») but only applies when chosen here explicitly.
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QComboBox, QDialogButtonBox, QHeaderView, QLabel, QLineEdit, QTableWidget,
-                               QTableWidgetItem, QWidget)
+from PySide6.QtWidgets import (QComboBox, QDialogButtonBox, QHeaderView, QLabel, QLineEdit, QPushButton,
+                               QTableWidget, QTableWidgetItem, QWidget)
 
 from laplume.tts.catalog import VoiceCatalog
 
 from .base import Dialog
+from .help_dialog import HelpDialog
 
 AUTOMATIC = ""
 
@@ -67,6 +68,9 @@ class CharacterSheetDialog(Dialog):
                 self._designs[name] = field
         table.setMinimumHeight(min(420, 60 + 44 * max(1, len(rows))))
         self.body.addWidget(table)
+        help_btn = QPushButton("Comment fonctionne la détection automatique ? (Aide + Prompt IA)")
+        help_btn.clicked.connect(lambda: HelpDialog(self).exec())
+        self.body.addWidget(help_btn)
         self.add_buttons(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
 
     def designs(self) -> dict[str, str]:
