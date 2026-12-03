@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -46,6 +47,21 @@ def is_newer(latest: str, current: str = APP_VERSION) -> bool:
     return a + (0,) * (length - len(a)) > b + (0,) * (length - len(b))
 
 
+def _matching_asset(assets: list[dict]) -> dict | None:
+    """Pick the release asset matching the current OS (Windows .exe, macOS .zip, Linux .tar.gz)."""
+    if sys.platform == "win32":
+        suffixes = (".exe",)
+    elif sys.platform == "darwin":
+        suffixes = ("macos.zip", ".dmg", ".zip")
+    else:
+        suffixes = ("linux-x86_64.tar.gz", ".appimage", ".tar.gz")
+    for suffix in suffixes:
+        found = next((a for a in assets if str(a.get("name", "")).lower().endswith(suffix)), None)
+        if found and found.get("browser_download_url"):
+            return found
+    return None
+
+
 def check_latest_release(repo: str = GITHUB_REPO) -> ReleaseInfo | None:
     """Query GitHub API for the latest release; returns None if not configured or up to date."""
     repo = (repo or "").strip().strip("/")
@@ -59,15 +75,14 @@ def check_latest_release(repo: str = GITHUB_REPO) -> ReleaseInfo | None:
     tag = str(data.get("tag_name", "")).lstrip("vV")
     if not tag or not is_newer(tag, APP_VERSION):
         return None
-    assets = data.get("assets") or []
-    exe = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")), None)
-    if not exe or not exe.get("browser_download_url"):
+    asset = _matching_asset(data.get("assets") or [])
+    if not asset:
         return None
     return ReleaseInfo(
         version=tag,
         notes=str(data.get("body", "")).strip(),
-        download_url=str(exe["browser_download_url"]),
-        asset_name=str(exe["name"]),
+        download_url=str(asset["browser_download_url"]),
+        asset_name=str(asset["name"]),
     )
 
 

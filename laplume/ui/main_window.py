@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer
@@ -529,8 +530,18 @@ class MainWindow(QMainWindow):
 
     def _install_update(self, progress: QProgressDialog, installer_path: str) -> None:
         progress.close()
-        subprocess.Popen([installer_path])
-        self.close()
+        if sys.platform == "win32":
+            subprocess.Popen([installer_path])
+            self.close()
+            return
+        folder = str(Path(installer_path).parent)
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([opener, folder])
+        QMessageBox.information(
+            self, "Mise à jour téléchargée",
+            f"L'archive de mise à jour a été téléchargée ici :\n{installer_path}\n\n"
+            "Extrayez-la pour remplacer l'ancienne version.",
+        )
 
     # ── Panels ───────────────────────────────────────────────────────────────
     def _animate_panel(self, panel: QWidget, width: int, show: bool) -> None:
