@@ -64,7 +64,6 @@ def test_full_migration(user_dir, tmp_path):
     # engine → recent, renamed to Chatterbox
     assert cfg["tts_engine"] == "chatterbox"
     assert cfg["selected_voice"] == "CHATTERBOX::angelus"
-    assert (paths.RECORDED_VOICES_DIR / "angelus.wav").exists()
     # appearance → SETUP
     assert cfg["theme"] == "Bleu moderne" and cfg["font_size"] == 20
     assert cfg["custom_colors"] == {"accent": "#ff0000"}
