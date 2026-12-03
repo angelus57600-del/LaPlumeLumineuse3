@@ -63,7 +63,11 @@ def has_nvidia_gpu() -> bool:
 
 
 def python_exe() -> str:
-    """Console Python (python.exe next to pythonw.exe when started without a console)."""
+    """Console Python (python.exe on Windows, sys.executable or python3 on Unix)."""
+    if sys.platform != "win32":
+        if not getattr(sys, "frozen", False):
+            return sys.executable
+        return shutil.which("python3") or shutil.which("python") or sys.executable
     exe = Path(sys.executable)
     console = exe.with_name("python.exe")
     return str(console if console.exists() else exe)

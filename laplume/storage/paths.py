@@ -27,12 +27,17 @@ def _program_root() -> Path:
 
 
 def _user_root() -> Path:
-    """%APPDATA%\\LaPlumeLumineuse, overridable with LAPLUME_USER_DIR (tests)."""
+    """User data folder (AppData on Windows, Application Support on macOS, XDG on Linux)."""
     override = os.environ.get("LAPLUME_USER_DIR")
     if override:
         return Path(override)
-    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    return Path(appdata) / "LaPlumeLumineuse"
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / "LaPlumeLumineuse"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "LaPlumeLumineuse"
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "LaPlumeLumineuse"
 
 
 # ── Program (read-only) ──────────────────────────────────────────────────────
@@ -66,12 +71,17 @@ DESIGNED_VOICES_DIR = USER_VOICES_DIR / "designs"     # voices described in the 
 
 
 def _local_root() -> Path:
-    """%LOCALAPPDATA%/LaPlumeLumineuse: large, machine-specific files (speech engines)."""
+    """Machine-specific cache/engines folder (LocalAppData, Library/Caches, XDG_CACHE_HOME)."""
     override = os.environ.get("LAPLUME_ENGINES_DIR")
     if override:
         return Path(override)
-    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(local) / "LaPlumeLumineuse"
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "LaPlumeLumineuse"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "LaPlumeLumineuse"
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "LaPlumeLumineuse"
 
 
 ENGINES_DIR: Path = _local_root() / "engines"

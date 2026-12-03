@@ -59,17 +59,26 @@
 
 ---
 
-## Téléchargement & Installation (Windows)
+## Téléchargement & Installation (Windows, Linux, macOS)
 
-- **Plume 3.2 (Installateur Windows)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
-- L'installateur remplace proprement toute ancienne version tout en conservant votre bibliothèque et vos réglages (`%APPDATA%\LaPlumeLumineuse`).
+- **Windows (Plume 3.2)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
+  - L'installateur remplace proprement toute ancienne version tout en conservant votre bibliothèque et vos réglages (`%APPDATA%\LaPlumeLumineuse`).
+- **Linux & macOS** : des archives prêtes à l'emploi (`LaPlumeLumineuse3-Linux-x86_64.tar.gz` et `LaPlumeLumineuse3-macOS.zip`) sont générées automatiquement via GitHub Actions dans les [Releases](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest) et l'onglet **Actions**.
 
 ## Lancer depuis les sources
 
-```bash
+### Windows
+```bat
 pip install -r requirements.txt
 python main.py   # ou double-clic sur LANCER.bat
 ```
+
+### Linux & macOS
+```bash
+chmod +x lancer.sh
+./lancer.sh
+```
+*(Sur Linux, installez si besoin `libportaudio2` et `libsndfile1` via votre gestionnaire de paquets.)*
 
 ## Tests
 
