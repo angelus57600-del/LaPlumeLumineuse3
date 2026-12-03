@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QPlainTextEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (QApplication, QDialogButtonBox, QLabel, QPlainTextEdit, QPushButton,
+                               QScrollArea, QWidget)
 
 from laplume import APP_VERSION
 
@@ -60,12 +61,16 @@ class HelpDialog(Dialog):
             parent,
             f"Aide — Personnages & Lecture vivante (v{APP_VERSION})",
             "Comment structurer vos histoires pour attribuer une voix à chaque personnage et au narrateur.",
-            width=700,
+            width=740,
         )
         guide = QLabel(HELP_HTML)
         guide.setWordWrap(True)
         guide.setTextFormat(guide.textFormat().RichText)
-        self.body.addWidget(guide)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(guide)
+        scroll.setMinimumHeight(290)
+        self.body.addWidget(scroll)
 
         prompt_title = QLabel("Prompt prêt à copier pour ton IA (ChatGPT, Claude, Gemini…) :")
         prompt_title.setObjectName("SectionLabel")
