@@ -50,9 +50,15 @@ echo        dependances de base...
 
 echo.
 echo  [2/3] Lanceur
-python -m PyInstaller --noconfirm --onefile --windowed --name "La Plume Lumineuse" ^
-    --icon "%ROOT%\assets\icon.ico" --distpath "%DIST%" --workpath "%WORK%\pyi" ^
-    --specpath "%WORK%" "%ROOT%\build\launcher.py" || goto failed
+if not exist "%DIST%" mkdir "%DIST%"
+set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if exist "%CSC%" (
+    "%CSC%" /nologo /target:winexe /optimize+ /win32icon:"%ROOT%\assets\icon.ico" /out:"%DIST%\La Plume Lumineuse.exe" "%ROOT%\build\launcher.cs" || goto failed
+) else (
+    python -m PyInstaller --noconfirm --onefile --windowed --name "La Plume Lumineuse" ^
+        --icon "%ROOT%\assets\icon.ico" --distpath "%DIST%" --workpath "%WORK%\pyi" ^
+        --specpath "%WORK%" "%ROOT%\build\launcher.py" || goto failed
+)
 
 echo.
 echo  [3/3] Installateur

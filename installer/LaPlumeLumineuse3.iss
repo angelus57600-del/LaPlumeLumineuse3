@@ -15,6 +15,8 @@ AppCopyright=Copyright (c) 2026 Angelus Lu - Tous droits reserves
 VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\La Plume Lumineuse 3
 DefaultGroupName=La Plume Lumineuse 3
+DisableDirPage=no
+UsePreviousAppDir=yes
 ; Installation dans le profil (pas de droits administrateur) : le Python
 ; integre reste modifiable pour installer la voix clonee a la demande.
 PrivilegesRequired=lowest
