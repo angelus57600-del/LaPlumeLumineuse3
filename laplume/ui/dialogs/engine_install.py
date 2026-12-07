@@ -41,6 +41,16 @@ class EngineInstallDialog(Dialog):
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._finished)
+        if hasattr(engine, "client"):
+            engine.client.close()
+        space_err = engine.disk_space_error() if hasattr(engine, "disk_space_error") else ""
+        if space_err:
+            self.progress.setRange(0, 1)
+            self.progress.setValue(0)
+            self.step.setText("Espace disque insuffisant.")
+            self.log.appendPlainText(space_err)
+            self.box.button(QDialogButtonBox.Cancel).setText("Fermer")
+            return
         self._commands = engine.install_commands()
         self._run_next()
 

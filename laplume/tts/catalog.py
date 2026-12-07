@@ -113,8 +113,8 @@ class VoiceCatalog:
         return natural if natural and self.is_usable(natural) else self.fast_voice(language)
 
     def offline_voice(self, language: str = "fr") -> dict | None:
-        """Local voice used when an online voice cannot be reached."""
-        for engine in ("pocket", "piper"):
+        """Local voice used when an online or optional local engine cannot be reached."""
+        for engine in ("piper", "pocket"):
             for voice in self.voices.values():
                 if voice["engine"] == engine and not voice.get("is_custom") and self.is_usable(voice):
                     return voice

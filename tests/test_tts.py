@@ -222,3 +222,35 @@ def test_clamp_speed_and_voice_test_worker():
     assert worker.speed == 1.1
     assert worker.text == "Réplique test"
     worker.cancel()
+
+
+def test_local_engine_permission_error_falls_back_to_piper():
+    import numpy as np
+    from laplume.tts import prefetch
+    from laplume.tts.base import EngineError, SynthRequest
+
+    class BrokenPocket:
+        name, label, online = "pocket", "Pocket TTS", False
+
+        def synthesize(self, voice, request):
+            raise EngineError("PermissionError : [Errno 13] Permission denied")
+
+    class Piper:
+        def synthesize(self, voice, request):
+            return np.zeros(100, dtype=np.float32), 22050
+
+    class Catalog:
+        def offline_voice(self):
+            return {"id": "PIPER::fr_FR-siwis-medium", "name": "Siwis", "engine": "piper"}
+
+    worker = prefetch.ReadingWorker.__new__(prefetch.ReadingWorker)
+    worker.resolver = type("R", (), {"catalog": Catalog()})()
+    worker._offline, worker._stop = False, __import__("threading").Event()
+    worker.status = type("S", (), {"emit": staticmethod(lambda msg: None)})()
+    original = prefetch.get_engine
+    prefetch.get_engine = lambda name: Piper()
+    try:
+        audio, sr = worker._synthesize_online_safe(BrokenPocket(), {}, SynthRequest("x"))
+    finally:
+        prefetch.get_engine = original
+    assert sr == 22050 and len(audio) == 100

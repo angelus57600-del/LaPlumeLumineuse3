@@ -39,14 +39,16 @@ class EnvSpec:
     index_url: str = ""
     size_label: str = ""
     engines: list[str] = field(default_factory=list)
+    min_free_gb: float = 1.5
 
 
 ENVIRONMENTS: dict[str, EnvSpec] = {
     # The "+cu126" local version exists only on the PyTorch index: the CUDA build is guaranteed.
     "gpu": EnvSpec("gpu", ["moshi", "torch==2.9.1+cu126", "torchaudio==2.9.1+cu126"],
-                   "https://download.pytorch.org/whl/cu126", "environ 2 Go, plus les modèles", ["kyutai"]),
+                   "https://download.pytorch.org/whl/cu126", "environ 2 Go, plus les modèles", ["kyutai"],
+                   min_free_gb=8.0),
     # On Windows, the PyPI build of PyTorch is the processor-only one.
-    "cpu": EnvSpec("cpu", ["pocket-tts", "torch"], "", "environ 400 Mo", ["pocket"]),
+    "cpu": EnvSpec("cpu", ["pocket-tts", "torch"], "", "environ 400 Mo", ["pocket"], min_free_gb=1.5),
 }
 
 
@@ -78,9 +80,25 @@ def env_dir(env: str) -> Path:
     return paths.ENGINES_DIR / env
 
 
+ENV_SENTINELS: dict[str, tuple[str, ...]] = {
+    "cpu": ("pocket_tts", "__init__.py"),
+    "gpu": ("moshi", "__init__.py"),
+}
+
+
 def env_ready(env: str) -> bool:
-    """True once the environment was installed successfully."""
-    return (env_dir(env) / MARKER).exists()
+    """True once the environment was installed successfully and its package is readable."""
+    root = env_dir(env)
+    if not (root / MARKER).exists():
+        return False
+    sentinel = ENV_SENTINELS.get(env)
+    if not sentinel:
+        return True
+    target = root.joinpath(*sentinel)
+    try:
+        return target.is_file() and os.access(target, os.R_OK)
+    except OSError:
+        return False
 
 
 def worker_script() -> str:
@@ -177,6 +195,19 @@ class IsolatedEngine(Engine):
         """Download size shown before installing."""
         return ENVIRONMENTS[self.env].size_label
 
+    def disk_space_error(self) -> str:
+        """Return a readable error if the target drive lacks space for this engine."""
+        spec = ENVIRONMENTS[self.env]
+        target = env_dir(self.env)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        free_gb = shutil.disk_usage(target.parent).free / (1024 ** 3)
+        if free_gb < spec.min_free_gb:
+            drive = target.drive or str(target.parent)
+            return (f"Espace disque insuffisant sur {drive} : {free_gb:.1f} Go libres "
+                    f"(environ {spec.min_free_gb:.0f} Go requis pour {self.label}).\n"
+                    "Libérez de l'espace ou utilisez les voix Piper hors connexion déjà incluses.")
+        return ""
+
     def available(self) -> bool:
         return env_ready(self.env)
 
@@ -185,6 +216,7 @@ class IsolatedEngine(Engine):
 
     def install_commands(self) -> list[list[str]]:
         """pip into the engine folder, then download the models."""
+        self.client.close()
         spec = ENVIRONMENTS[self.env]
         target = str(env_dir(self.env))
         pip = [python_exe(), "-m", "pip", "install", "--target", target, "--upgrade",

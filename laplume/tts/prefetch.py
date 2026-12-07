@@ -145,10 +145,20 @@ class ReadingWorker(QThread):
     def _synthesize_online_safe(self, engine, voice: dict, request):
         """Online voices occasionally refuse a passage: retry once, then read that
         passage with the local voice (through its own engine). After two failures
-        in a row, stay on the local voice for the rest of the reading."""
+        in a row, stay on the local voice for the rest of the reading.
+        Also falls back to bundled Piper if an optional local engine (Pocket/Kyutai) fails."""
         offline = self.resolver.catalog.offline_voice() if engine.online else None
         if not offline:
-            return engine.synthesize(voice, request)
+            try:
+                return engine.synthesize(voice, request)
+            except EngineError:
+                if self._stop.is_set() or engine.name == "piper":
+                    raise
+                fallback = self.resolver.catalog.offline_voice()
+                if fallback and fallback["engine"] != engine.name:
+                    self.status.emit(f"Moteur {engine.label} indisponible : bascule vers {fallback['name']}.")
+                    return get_engine(fallback["engine"]).synthesize(fallback, request)
+                raise
         if not self._offline:
             for _attempt in range(2):
                 try:
