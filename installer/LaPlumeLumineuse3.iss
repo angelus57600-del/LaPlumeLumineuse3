@@ -53,7 +53,7 @@ Source: "{#Root}\LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENCE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\laplume\*"; DestDir: "{app}\laplume"; Excludes: "__pycache__,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Root}\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Root}\voices\*"; DestDir: "{app}\voices"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Root}\voices\*"; DestDir: "{app}\voices"; Excludes: "huggingface_cache,piper_downloaded,recorded,designs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Root}\build\python\*"; DestDir: "{app}\python"; Excludes: "__pycache__,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

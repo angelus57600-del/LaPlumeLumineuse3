@@ -12,6 +12,11 @@ build/python/
 build/_work/
 build/dist/
 installer/Output/
+engines/
+voices/huggingface_cache/
+voices/piper_downloaded/
+voices/recorded/
+voices/designs/
 
 # IDE & OS
 .vscode/
