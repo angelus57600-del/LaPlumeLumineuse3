@@ -38,11 +38,13 @@ def _is_writable(folder: Path) -> bool:
         return False
 
 
-def _user_root() -> Path:
-    """User data folder (AppData on Windows, Application Support on macOS, XDG on Linux)."""
+def _user_root(program_dir: Path, program_writable: bool) -> Path:
+    """User data folder (inside app dir when writable, else OS profile dir)."""
     override = os.environ.get("LAPLUME_USER_DIR")
     if override:
         return Path(override)
+    if program_writable:
+        return program_dir / "data"
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(base) / "LaPlumeLumineuse"
@@ -54,6 +56,8 @@ def _user_root() -> Path:
 
 # ── Program (read-only) ──────────────────────────────────────────────────────
 PROGRAM_DIR: Path = _program_root()
+_CUSTOM_USER_DIR = bool(os.environ.get("LAPLUME_USER_DIR"))
+_PROGRAM_WRITABLE = (not _CUSTOM_USER_DIR) and _is_writable(PROGRAM_DIR)
 ASSETS_DIR = PROGRAM_DIR / "assets"
 ICONS_DIR = ASSETS_DIR / "icons"
 FONTS_DIR = ASSETS_DIR / "fonts"
@@ -65,7 +69,7 @@ APP_ICON_FILE = ASSETS_DIR / "icon.ico"
 BUNDLED_PIPER_DIR = PROGRAM_DIR / "voices" / "piper_models"
 
 # ── User data ────────────────────────────────────────────────────────────────
-USER_DIR: Path = _user_root()
+USER_DIR: Path = _user_root(PROGRAM_DIR, _PROGRAM_WRITABLE)
 CONFIG_FILE = USER_DIR / "laplume_config.json"
 MEMORY_FILE = USER_DIR / "liseuse_memoire.json"
 VOICE_PROFILE_FILE = USER_DIR / "voice_profiles.json"
@@ -76,8 +80,6 @@ TTS_DEBUG_LOG_FILE = LOGS_DIR / "tts_runtime_debug.jsonl"
 MIGRATION_LOG_FILE = LOGS_DIR / "migration.log"
 MIGRATION_MARKER = USER_DIR / "migration_done.json"
 BACKUPS_DIR = USER_DIR / "backups"
-_CUSTOM_USER_DIR = bool(os.environ.get("LAPLUME_USER_DIR"))
-_PROGRAM_WRITABLE = (not _CUSTOM_USER_DIR) and _is_writable(PROGRAM_DIR)
 
 USER_VOICES_DIR = (PROGRAM_DIR / "voices") if _PROGRAM_WRITABLE else (USER_DIR / "voices")
 RECORDED_VOICES_DIR = USER_VOICES_DIR / "recorded"
@@ -118,6 +120,26 @@ def ensure_user_dirs() -> None:
     for folder in (USER_DIR, LOGS_DIR, BACKUPS_DIR, RECORDED_VOICES_DIR, USER_PIPER_DIR,
                    DESIGNED_VOICES_DIR, HF_CACHE_DIR):
         folder.mkdir(parents=True, exist_ok=True)
+
+
+def apply_storage_overrides(models_dir: str = "", engines_dir: str = "") -> None:
+    """Update voice-model and engine storage directories from user settings."""
+    global USER_VOICES_DIR, RECORDED_VOICES_DIR, USER_PIPER_DIR, DESIGNED_VOICES_DIR, HF_CACHE_DIR, ENGINES_DIR
+    if _CUSTOM_USER_DIR:
+        return
+    voices_base = Path(models_dir) if (models_dir or "").strip() else (
+        (PROGRAM_DIR / "voices") if _PROGRAM_WRITABLE else (USER_DIR / "voices")
+    )
+    USER_VOICES_DIR = voices_base
+    RECORDED_VOICES_DIR = voices_base / "recorded"
+    USER_PIPER_DIR = voices_base / ("piper_downloaded" if voices_base == PROGRAM_DIR / "voices" else "piper")
+    DESIGNED_VOICES_DIR = voices_base / "designs"
+    HF_CACHE_DIR = voices_base / "huggingface_cache"
+    if (engines_dir or "").strip():
+        ENGINES_DIR = Path(engines_dir)
+    else:
+        ENGINES_DIR = _engines_root()
+    ensure_user_dirs()
 
 
 def to_portable(path: str | Path) -> str:

@@ -46,6 +46,8 @@ DEFAULTS: dict[str, Any] = {
     "custom_voices": {engine: [] for engine in VOICE_ENGINES},
     "library_width": 280,
     "settings_visible": False,
+    "models_dir": "",
+    "engines_dir": "",
 }
 
 

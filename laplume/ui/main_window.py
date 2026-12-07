@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QCo
 from laplume import APP_NAME, APP_VERSION, GITHUB_REPO, short_version
 from laplume.core.book import LoadedBook
 from laplume.core.extraction import FILE_DIALOG_FILTER
+from laplume.storage import paths
 from laplume.storage.config import Config
 from laplume.storage.library import book_status
 from laplume.storage.updater import ReleaseInfo, UpdateChecker, UpdateDownloader
@@ -77,6 +78,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} v{short_version()}")
         self.setMinimumSize(980, 620)
         self.config = Config()
+        paths.apply_storage_overrides(self.config.get("models_dir", ""), self.config.get("engines_dir", ""))
         self.catalog = VoiceCatalog(self.config)
         self.library = LibraryController(self.config)
         self.reading = ReadingController(self.config, self.catalog)
@@ -320,6 +322,8 @@ class MainWindow(QMainWindow):
         sp.reset_requested.connect(self.reset_settings)
         sp.update_requested.connect(lambda: self.check_updates(silent=False))
         sp.output_changed.connect(self._on_output)
+        sp.models_dir_changed.connect(lambda path: self._set_storage_dir("models_dir", path))
+        sp.engines_dir_changed.connect(lambda path: self._set_storage_dir("engines_dir", path))
         theme.manager().changed.connect(self._apply_stylesheet)
 
     def _install_shortcuts(self) -> None:
@@ -339,6 +343,12 @@ class MainWindow(QMainWindow):
         set_output_device(name)
         self._set_status(f"Le son est envoyé vers : {current_output_name()}")
         self.reading.settings_changed()
+
+    def _set_storage_dir(self, key: str, folder: str) -> None:
+        self.config.set(key, folder)
+        paths.apply_storage_overrides(self.config.get("models_dir", ""), self.config.get("engines_dir", ""))
+        self._refresh_voices()
+        self._set_status(f"Dossier mis à jour : {folder or 'dossier du logiciel'}")
 
     def _load_settings(self) -> None:
         cfg = self.config

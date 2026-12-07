@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from laplume.tts.base import all_engines
 from laplume.tts.catalog import LANGUAGES
@@ -74,6 +74,8 @@ class SettingsPanel(QWidget):
     reset_requested = Signal()
     update_requested = Signal()
     output_changed = Signal(str)
+    models_dir_changed = Signal(str)
+    engines_dir_changed = Signal(str)
 
     WIDTH = 320
 
@@ -181,10 +183,47 @@ class SettingsPanel(QWidget):
         btn_update = QPushButton("Vérifier les mises à jour…")
         btn_update.setToolTip("Télécharger et installer une nouvelle version depuis GitHub")
         btn_update.clicked.connect(self.update_requested.emit)
+        models_row, self.lbl_models_dir = self._folder_row(
+            "Dossier des modèles de voix", "Modèles Piper & Hugging Face",
+            lambda path: self.models_dir_changed.emit(path),
+        )
+        engines_row, self.lbl_engines_dir = self._folder_row(
+            "Dossier des moteurs IA", "Moteurs Pocket TTS & Kyutai",
+            lambda path: self.engines_dir_changed.emit(path),
+        )
         return _Card("Apparence", "palette", [_section("Thème"), self.combo_theme, _section("Couleurs personnalisées"), colors,
                      _hint("Choisir une couleur active le thème « Personnalisé »."),
                      _section("Texte"), QLabel("Taille du texte"), self.spin_font, self.chk_dyslexia,
+                     _section("Dossiers des modèles"),
+                     QLabel("Modèles de voix"), models_row, self.lbl_models_dir,
+                     QLabel("Moteurs IA (Pocket / Kyutai)"), engines_row, self.lbl_engines_dir,
                      _section("Maintenance"), reset, btn_update])
+
+    def _folder_row(self, dialog_title: str, tooltip: str, on_change) -> tuple[QWidget, QLabel]:
+        row_w = QWidget()
+        row = QHBoxLayout(row_w)
+        row.setContentsMargins(0, 0, 0, 0)
+        btn_pick = QPushButton("Choisir…")
+        btn_pick.setToolTip(tooltip)
+        btn_reset = QPushButton("Défaut")
+        btn_reset.setToolTip("Revenir au dossier du logiciel")
+        lbl = _hint("Par défaut (dossier du logiciel)")
+
+        def pick() -> None:
+            folder = QFileDialog.getExistingDirectory(self, dialog_title)
+            if folder:
+                lbl.setText(folder)
+                on_change(folder)
+
+        def reset() -> None:
+            lbl.setText("Par défaut (dossier du logiciel)")
+            on_change("")
+
+        btn_pick.clicked.connect(pick)
+        btn_reset.clicked.connect(reset)
+        row.addWidget(btn_pick, 1)
+        row.addWidget(btn_reset)
+        return row_w, lbl
 
     # ── Values ───────────────────────────────────────────────────────────────
     def set_values(self, cfg) -> None:
@@ -214,6 +253,8 @@ class SettingsPanel(QWidget):
         self.spin_font.blockSignals(False)
         self._custom = dict(cfg.get("custom_colors") or {})
         self._paint_color_buttons()
+        self.lbl_models_dir.setText(cfg.get("models_dir") or "Par défaut (dossier du logiciel)")
+        self.lbl_engines_dir.setText(cfg.get("engines_dir") or "Par défaut (dossier du logiciel)")
 
     def set_voices(self, voices: list[dict], selected: str, male: str, female: str) -> None:
         """Fill engine, voice and gender menus."""

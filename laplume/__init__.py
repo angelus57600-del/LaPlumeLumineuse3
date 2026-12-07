@@ -1,7 +1,7 @@
 """La Plume Lumineuse 3 — liseuse qui lit les livres à voix haute."""
 
 APP_NAME = "La Plume Lumineuse"
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.2.3"
 # Format "utilisateur/depot" sur GitHub pour les mises à jour internes.
 GITHUB_REPO = "angelus57600-del/LaPlumeLumineuse3"
 

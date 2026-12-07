@@ -3,6 +3,7 @@ with progress and a Cancel button. Commands run in a separate process (QProcess)
 from __future__ import annotations
 
 import re
+import shutil
 
 from PySide6.QtCore import QProcess, QProcessEnvironment
 from PySide6.QtWidgets import QDialogButtonBox, QLabel, QPlainTextEdit, QProgressBar, QWidget
@@ -41,8 +42,12 @@ class EngineInstallDialog(Dialog):
         self.process = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        self._pip_tmp = paths.ENGINES_DIR / ".tmp"
+        self._pip_tmp.mkdir(parents=True, exist_ok=True)
         env.insert("HF_HOME", str(paths.HF_CACHE_DIR))
         env.insert("HF_HUB_CACHE", str(paths.HF_CACHE_DIR))
+        env.insert("TEMP", str(self._pip_tmp))
+        env.insert("TMP", str(self._pip_tmp))
         self.process.setProcessEnvironment(env)
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read)
@@ -89,6 +94,7 @@ class EngineInstallDialog(Dialog):
         if code == 0 and self._commands:
             self._run_next()
             return
+        shutil.rmtree(self._pip_tmp, ignore_errors=True)
         self.progress.setRange(0, 1)
         self.progress.setValue(1 if code == 0 else 0)
         if code == 0:
@@ -103,4 +109,5 @@ class EngineInstallDialog(Dialog):
         if self.process.state() != QProcess.NotRunning:
             self.process.kill()
             self.process.waitForFinished(3000)
+        shutil.rmtree(self._pip_tmp, ignore_errors=True)
         super().reject()

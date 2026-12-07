@@ -2,7 +2,7 @@
 ; Construit par build\compile.bat (ne pas compiler seul : build\python et build\dist doivent exister).
 
 #define AppName "La Plume Lumineuse"
-#define AppVersion "3.2.2"
+#define AppVersion "3.2.3"
 #define AppExe "La Plume Lumineuse.exe"
 #define Root ".."
 
@@ -33,6 +33,8 @@ LicenseFile=LICENCE.txt
 Compression=lzma2/ultra64
 SolidCompression=yes
 DisableProgramGroupPage=auto
+CloseApplications=yes
+CloseApplicationsFilter=*.exe
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
