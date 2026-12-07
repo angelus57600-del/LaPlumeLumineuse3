@@ -66,7 +66,8 @@ def test_resolver_standard_rules():
 def test_removed_engines_not_registered():
     from laplume.tts.base import all_engines, get_engine
     names = {e.name for e in all_engines()}
-    assert names == {"edge", "pocket", "kyutai", "piper"}
+    assert names == {"pocket", "kyutai", "piper"}
+    assert get_engine("edge") is None
     assert get_engine("qwen") is None
     assert get_engine("chatterbox") is None
     assert get_engine("elevenlabs") is None
@@ -214,11 +215,11 @@ def test_clamp_speed_and_voice_test_worker():
     from laplume.tts.base import get_engine
     from laplume.tts.voice_test import VoiceTestWorker
 
-    edge = get_engine("edge")
-    assert edge.clamp_speed("1.2") == 1.2
-    assert edge.clamp_speed("invalid") == 1.0
+    piper = get_engine("piper")
+    assert piper.clamp_speed("1.2") == 1.2
+    assert piper.clamp_speed("invalid") == 1.0
 
-    worker = VoiceTestWorker({"id": "EDGE::fr-FR-DeniseNeural", "engine": "edge"}, speed=1.1, text="Réplique test")
+    worker = VoiceTestWorker({"id": "PIPER::fr_FR-siwis-medium", "engine": "piper"}, speed=1.1, text="Réplique test")
     assert worker.speed == 1.1
     assert worker.text == "Réplique test"
     worker.cancel()

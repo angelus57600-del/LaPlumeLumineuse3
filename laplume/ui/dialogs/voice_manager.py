@@ -1,4 +1,4 @@
-"""« Gérer les voix » : my voices, adding Piper or Edge voices, sharing."""
+"""« Gérer les voix » : my voices, adding Piper voices, sharing."""
 from __future__ import annotations
 
 import re
@@ -16,7 +16,7 @@ from laplume.tts.voice_pack import EXTENSION, VoicePackError, export_voice, impo
 from .base import Dialog
 from .piper_download import PiperDownloadDialog
 
-ENGINE_NAMES = {"piper": "Piper", "edge": "Edge"}
+ENGINE_NAMES = {"piper": "Piper"}
 GENDERS = ["homme", "femme", "neutre"]
 
 
@@ -53,8 +53,7 @@ class VoiceManagerDialog(Dialog):
 
         grid = QGridLayout()
         actions = (("Télécharger des voix Piper…", self._download_piper),
-                   ("Ajouter une voix Piper (.onnx)…", self._add_piper),
-                   ("Ajouter une voix Edge…", self._add_edge))
+                   ("Ajouter une voix Piper (.onnx)…", self._add_piper))
         for index, (label, slot) in enumerate(actions):
             button = QPushButton(label)
             button.clicked.connect(slot)

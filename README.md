@@ -40,7 +40,8 @@
   - Explique les deux modes avec un bouton **« Copier la règle pour une IA »** (`assets/help/regle_personnages.md`).
 - **Voix 100 % gratuites & lecture hors connexion prête à l'emploi** :
   - **Piper (local, hors connexion — inclus d'origine)** : 3 voix françaises embarquées dans `voices/piper_models/` (**Siwis**, **Tom**, **Sophie**) fonctionnent immédiatement sans Internet.
-  - **Microsoft Edge Neural** (10 voix FR naturelles en ligne), **Pocket TTS** (6 voix locales CPU), **Kyutai TTS** (2 voix locales GPU NVIDIA).
+  - **Pocket TTS** (6 voix locales CPU), **Kyutai TTS** (2 voix locales GPU NVIDIA).
+  - *(Les voix en ligne Microsoft Edge ont été retirées : toutes les voix sont désormais locales.)*
 - **Barre d'en-tête enrichie (haut à droite)** :
   - **Rafraîchir** (`F5`) : réinitialise la lecture, recharge les voix, le thème et le livre ouvert en cas de blocage.
   - **Mise à jour** : vérification manuelle des nouvelles versions sur GitHub Releases (aucune requête automatique au démarrage).
@@ -53,7 +54,6 @@
 | Moteur | Voix françaises incluses | Connexion Internet | Remarques |
 |---|---|---|---|
 | **Piper (local)** | **Siwis** (féminine, par défaut), **Tom** (masculin), **Sophie** (`upmc`) | **Aucune** | Modèles `.onnx` embarqués dans `voices/piper_models/`, prêts dès l'installation. |
-| **Microsoft Edge** | Vivienne, Rémy, Denise, Henri, Éloïse, Charline, Gérard, Ariane, Sylvie, Jean | Requise | Voix en ligne gratuites ; bascule automatique vers Piper en cas de coupure. |
 | **Pocket TTS** | Estelle, Cosette, Fantine, Marius, Jean, Paul | Pour l'installation initiale | Moteur neuronal local sur processeur (installable à la demande). |
 | **Kyutai TTS** | Fabien, Claire | Pour l'installation initiale | Moteur neuronal local sur carte graphique NVIDIA (installable à la demande). |
 

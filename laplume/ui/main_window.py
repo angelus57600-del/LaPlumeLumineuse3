@@ -725,9 +725,9 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Installer une voix")
         box.setText(f"Cette voix utilise le moteur « {engine.label} », qui n'est pas encore installé "
                     f"({getattr(engine, 'install_size', '')}).\n\nL'installer maintenant ? "
-                    "En attendant, vous pouvez lire avec Vivienne (en ligne).")
+                    "En attendant, vous pouvez lire avec Siwis (hors ligne).")
         install = box.addButton("Installer", QMessageBox.AcceptRole)
-        online = box.addButton("Lire avec Vivienne", QMessageBox.ActionRole)
+        online = box.addButton("Lire avec Siwis", QMessageBox.ActionRole)
         box.addButton("Annuler", QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is install:
@@ -737,7 +737,7 @@ class MainWindow(QMainWindow):
             if dialog.success:
                 self.reading.play()
         elif box.clickedButton() is online:
-            self._choose_voice("EDGE::fr-FR-VivienneMultilingualNeural")
+            self._choose_voice("PIPER::fr_FR-siwis-medium")
             self.reading.play()
 
     # ── Drag & drop, closing ─────────────────────────────────────────────────

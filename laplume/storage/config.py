@@ -16,7 +16,7 @@ from . import paths
 
 log = logging.getLogger(__name__)
 
-VOICE_ENGINES = ("piper", "edge")   # engines that can hold custom voices
+VOICE_ENGINES = ("piper",)   # engines that can hold custom voices
 
 THEME_NAMES = ("Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
                "Émeraude", "Rubis", "Soleil", "Personnalisé")
@@ -78,6 +78,11 @@ def with_defaults(data: dict) -> dict:
     merged.update(data or {})
     voices = merged.get("custom_voices") or {}
     merged["custom_voices"] = {e: list(voices.get(e, [])) for e in VOICE_ENGINES}
+    if merged.get("tts_engine") == "edge":
+        merged["tts_engine"] = "piper"
+    for key in ("selected_voice", "voice_male_id", "voice_female_id"):
+        if str(merged.get(key, "")).startswith("EDGE::"):
+            merged[key] = ""
     if merged.get("theme") not in THEME_NAMES:
         merged["theme"] = DEFAULT_THEME
     return merged

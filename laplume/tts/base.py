@@ -96,7 +96,7 @@ def get_engine(name: str) -> Engine | None:
     return _ENGINES.get(name)
 
 
-ENGINE_ORDER = ("piper", "edge", "pocket", "kyutai")
+ENGINE_ORDER = ("piper", "pocket", "kyutai")
 
 
 def all_engines() -> list[Engine]:
@@ -115,7 +115,7 @@ def _load_builtin_engines() -> None:
         return
     _BUILTINS_LOADED = True
     import importlib
-    for module in ("piper", "edge", "natural"):
+    for module in ("piper", "natural"):
         importlib.import_module(f"{__package__}.{module}")   # each module registers itself
 
 

@@ -15,12 +15,10 @@ LANGUAGES: list[tuple[str, str]] = [
     ("Chinois (mandarin)", "zh-CN"),
 ]
 # Engines used for the fast narrator voice / automatic fallback, in order.
-FAST_ENGINE_ORDER = ("piper", "pocket", "kyutai", "edge")
+FAST_ENGINE_ORDER = ("piper", "pocket", "kyutai")
 GPU_ONLY_ENGINES = ("kyutai",)
 # Most natural free voice per language, used until the user picks one.
-NATURAL_DEFAULTS = {"fr": "PIPER::fr_FR-siwis-medium", "en-US": "EDGE::en-US-JennyNeural",
-                    "en-GB": "EDGE::en-GB-SoniaNeural", "de": "EDGE::de-DE-KatjaNeural",
-                    "es": "EDGE::es-ES-ElenaNeural", "it": "EDGE::it-IT-ElsaNeural"}
+NATURAL_DEFAULTS = {"fr": "PIPER::fr_FR-siwis-medium"}
 
 
 class VoiceCatalog:

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QProcess
+from PySide6.QtCore import QProcess, QProcessEnvironment
 from PySide6.QtWidgets import QDialogButtonBox, QLabel, QPlainTextEdit, QProgressBar, QWidget
 
+from laplume.storage import paths
 from laplume.tts.base import Engine
 
 from .base import Dialog
@@ -38,6 +39,11 @@ class EngineInstallDialog(Dialog):
         self._packages = 0
         self.success = False
         self.process = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        env.insert("HF_HOME", str(paths.HF_CACHE_DIR))
+        env.insert("HF_HUB_CACHE", str(paths.HF_CACHE_DIR))
+        self.process.setProcessEnvironment(env)
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._finished)

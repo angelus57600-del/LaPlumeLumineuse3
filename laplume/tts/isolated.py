@@ -120,8 +120,11 @@ class WorkerClient:
 
     def _start(self) -> None:
         paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         self._log = open(paths.LOGS_DIR / f"moteur_{self.engine}.log", "a", encoding="utf-8")
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        hf_cache = str(paths.HF_CACHE_DIR)
+        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+               "HF_HOME": hf_cache, "HF_HUB_CACHE": hf_cache}
         self._process = subprocess.Popen(
             [python_exe(), "-u", worker_script(), "--env", str(env_dir(self.env)), "--engine", self.engine],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._log, text=True, encoding="utf-8",
@@ -220,7 +223,7 @@ class IsolatedEngine(Engine):
         spec = ENVIRONMENTS[self.env]
         target = str(env_dir(self.env))
         pip = [python_exe(), "-m", "pip", "install", "--target", target, "--upgrade",
-               "--no-warn-script-location", "--progress-bar", "off", *spec.packages]
+               "--no-cache-dir", "--no-warn-script-location", "--progress-bar", "off", *spec.packages]
         if spec.index_url:
             pip += ["--extra-index-url", spec.index_url]
         download = [python_exe(), "-u", worker_script(), "--env", target, "--engine", self.name, "--download"]

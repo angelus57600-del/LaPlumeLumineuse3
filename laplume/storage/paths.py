@@ -26,6 +26,18 @@ def _program_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _is_writable(folder: Path) -> bool:
+    """True when the application can create and write files inside *folder*."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def _user_root() -> Path:
     """User data folder (AppData on Windows, Application Support on macOS, XDG on Linux)."""
     override = os.environ.get("LAPLUME_USER_DIR")
@@ -64,10 +76,14 @@ TTS_DEBUG_LOG_FILE = LOGS_DIR / "tts_runtime_debug.jsonl"
 MIGRATION_LOG_FILE = LOGS_DIR / "migration.log"
 MIGRATION_MARKER = USER_DIR / "migration_done.json"
 BACKUPS_DIR = USER_DIR / "backups"
-USER_VOICES_DIR = USER_DIR / "voices"
+_CUSTOM_USER_DIR = bool(os.environ.get("LAPLUME_USER_DIR"))
+_PROGRAM_WRITABLE = (not _CUSTOM_USER_DIR) and _is_writable(PROGRAM_DIR)
+
+USER_VOICES_DIR = (PROGRAM_DIR / "voices") if _PROGRAM_WRITABLE else (USER_DIR / "voices")
 RECORDED_VOICES_DIR = USER_VOICES_DIR / "recorded"
-USER_PIPER_DIR = USER_VOICES_DIR / "piper"
+USER_PIPER_DIR = USER_VOICES_DIR / ("piper_downloaded" if _PROGRAM_WRITABLE else "piper")
 DESIGNED_VOICES_DIR = USER_VOICES_DIR / "designs"     # voices described in the character sheet
+HF_CACHE_DIR = USER_VOICES_DIR / "huggingface_cache"
 
 
 def _local_root() -> Path:
@@ -84,12 +100,23 @@ def _local_root() -> Path:
     return Path(base) / "LaPlumeLumineuse"
 
 
-ENGINES_DIR: Path = _local_root() / "engines"
+def _engines_root() -> Path:
+    """Keep speech engines inside the application directory when writable."""
+    override = os.environ.get("LAPLUME_ENGINES_DIR")
+    if override:
+        return Path(override)
+    if _PROGRAM_WRITABLE:
+        return PROGRAM_DIR / "engines"
+    return _local_root() / "engines"
+
+
+ENGINES_DIR: Path = _engines_root()
 
 
 def ensure_user_dirs() -> None:
     """Create every user folder that the application may write to."""
-    for folder in (USER_DIR, LOGS_DIR, BACKUPS_DIR, RECORDED_VOICES_DIR, USER_PIPER_DIR):
+    for folder in (USER_DIR, LOGS_DIR, BACKUPS_DIR, RECORDED_VOICES_DIR, USER_PIPER_DIR,
+                   DESIGNED_VOICES_DIR, HF_CACHE_DIR):
         folder.mkdir(parents=True, exist_ok=True)
 
 
