@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QPushButton, QVBoxLayout, QWidget)
 
 from laplume.ui import theme
 
 from .book_card import BookInfo, BookRow, GroupHeader
+from .icon_button import IconButton
 
 ACTIONS = (("notes", "Notes et favoris…"), ("characters", "Fiche personnages…"),
            ("summary", "Résumé…"), (None, None), ("remove", "Retirer de la liste"),
@@ -35,9 +36,17 @@ class LibraryPanel(QWidget):
         layout.setContentsMargins(s["l"], s["l"], s["l"], s["l"])
         layout.setSpacing(s["m"])
 
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(s["xs"])
         title = QLabel("Bibliothèque")
         title.setObjectName("PanelTitle")
-        layout.addWidget(title)
+        self.btn_clear = IconButton("list-x", "Vider la bibliothèque", size=17)
+        self.btn_clear.clicked.connect(lambda: self.action_requested.emit("clear", ""))
+        self.btn_clear.setEnabled(False)
+        header.addWidget(title, 1)
+        header.addWidget(self.btn_clear)
+        layout.addLayout(header)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Rechercher un livre (Ctrl+F)")
@@ -85,6 +94,7 @@ class LibraryPanel(QWidget):
     def set_books(self, books: list[BookInfo]) -> None:
         """Replace the list (favourites are shown first, order kept otherwise)."""
         self._books = sorted(books, key=lambda b: not b.favorite)
+        self.btn_clear.setEnabled(bool(self._books))
         self._rebuild()
 
     def set_current(self, path: str) -> None:

@@ -28,6 +28,7 @@ from laplume.ui.book_actions import BookActions
 from laplume.ui.dialogs.engine_install import EngineInstallDialog
 from laplume.ui.dialogs.help_dialog import HelpDialog
 from laplume.tts.base import get_engine
+from laplume.tts.isolated import WorkerClient
 from laplume.tts.player import current_output_name, set_output_device
 from laplume.ui.dialogs.voice_manager import VoiceManagerDialog
 from laplume.ui.library_controller import LibraryController
@@ -145,7 +146,9 @@ class MainWindow(QMainWindow):
         self.btn_characters.clicked.connect(lambda: self.book and self.actions.characters(self.book.path))
         self.btn_notes = IconButton("notebook-pen", "Notes et favoris")
         self.btn_notes.clicked.connect(lambda: self.book and self.actions.notes(self.book.path))
-        for button in (self.btn_summary, self.btn_characters, self.btn_notes):
+        self.btn_remove_book = IconButton("trash-2", "Retirer le livre ouvert de la bibliothèque")
+        self.btn_remove_book.clicked.connect(lambda: self.book and self.actions.remove(self.book.path))
+        for button in (self.btn_summary, self.btn_characters, self.btn_notes, self.btn_remove_book):
             top.addWidget(button)
         self.btn_live = IconButton("sparkles", "Lecture vivante IA : voix par personnage et émotions",
                                    text="Lecture vivante", flat=False, size=16, checkable=True)
@@ -409,13 +412,14 @@ class MainWindow(QMainWindow):
             if voice:
                 self.config.set("tts_engine", voice["engine"])
                 self.btn_voice.setText(f"  Voix : {voice['name'].split(' — ')[0]}")
+                WorkerClient.close_unused(keep_engine=voice["engine"])
         self.reading.settings_changed(immediate=(key == "selected_voice"))
-        if key == "selected_voice" and self.reading.state == "idle":
+        if key == "selected_voice" and self.reading.state == "idle" and not self.reading.base:
             self.reading.preload()
 
     def _set_audio(self, key: str, value: int) -> None:
         self.config.set(key, value)
-        self.reading.settings_changed()
+        self.reading.settings_changed(immediate=(key == "speed"))
 
     def _set_reading_option(self, key: str, value: bool) -> None:
         self.config.set(key, value)
@@ -458,7 +462,7 @@ class MainWindow(QMainWindow):
 
     def reset_settings(self) -> None:
         """« Paramètres d'origine »: speed ×1, volume 95 %, text 18 px, no dyslexia mode."""
-        self.transport.speed.setValue(100)
+        self.transport.set_speed(100, emit=True)
         self.transport.volume.setValue(95)
         self.settings_panel.spin_font.setValue(theme.BOOK_SIZE)
         self.settings_panel.chk_dyslexia.setChecked(False)

@@ -19,9 +19,10 @@ class PocketEngine(IsolatedEngine):
     name = "pocket"
     label = "Pocket TTS (processeur)"
     env = "cpu"
+    heavy = True
     language = "french"
     max_chars = 260
-    speed_range = (1.0, 1.0)
+    speed_range = (0.5, 2.0)
 
     def system_voices(self) -> list[dict]:
         return [
@@ -51,8 +52,9 @@ class KyutaiEngine(IsolatedEngine):
     name = "kyutai"
     label = "Kyutai TTS (narration longue)"
     env = "gpu"
-    max_chars = 500
-    speed_range = (1.0, 1.0)
+    heavy = True
+    max_chars = 380
+    speed_range = (0.5, 2.0)
 
     def system_voices(self) -> list[dict]:
         return [

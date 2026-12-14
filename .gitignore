@@ -14,6 +14,7 @@ build/dist/
 installer/Output/
 engines/
 data/
+audio_cache/
 voices/huggingface_cache/
 voices/piper_downloaded/
 voices/recorded/

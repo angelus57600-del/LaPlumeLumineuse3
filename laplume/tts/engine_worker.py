@@ -87,13 +87,27 @@ class Pocket:
 
     def _load(self, language: str):
         if self.model is None:
+            import os
+            try:
+                import torch
+                # Leave CPU headroom so Windows & the Qt interface never stutter.
+                cores = os.cpu_count() or 4
+                torch.set_num_threads(max(1, min(4, cores // 2)))
+            except Exception:
+                pass
             from pocket_tts import TTSModel
             self.model = TTSModel.load_model(language=language)
         return self.model
 
     def download(self, req: dict) -> dict:
         model = self._load(req.get("language", "french"))
-        model.get_state_for_audio_prompt(req.get("voice_prompt", "estelle"))
+        prompts = req.get("voice_prompts") or ("estelle", "cosette", "fantine", "marius", "jean", "paul")
+        for prompt in prompts:
+            try:
+                model.get_state_for_audio_prompt(prompt)
+            except Exception:
+                if prompt == "estelle":
+                    raise
         return {}
 
     def synth(self, req: dict) -> dict:
@@ -101,7 +115,16 @@ class Pocket:
         prompt = req["voice"]["prompt"]
         if prompt not in self.states:
             self.states[prompt] = model.get_state_for_audio_prompt(prompt)
-        audio = model.generate_audio(self.states[prompt], req["text"])
+        try:
+            import torch
+            ctx = torch.inference_mode()
+        except Exception:
+            ctx = None
+        if ctx is not None:
+            with ctx:
+                audio = model.generate_audio(self.states[prompt], req["text"])
+        else:
+            audio = model.generate_audio(self.states[prompt], req["text"])
         write_array(req["out"], audio, model.sample_rate)
         return {"sr": model.sample_rate}
 
@@ -109,25 +132,44 @@ class Pocket:
 class Kyutai:
     """Kyutai TTS 1.6B (English/French) — long narration on a graphics card."""
 
+    DEFAULT_VOICES = (
+        "unmute-prod-website/fabieng-enhanced-v2.wav",
+        "unmute-prod-website/developpeuse-3.wav",
+    )
+
     def __init__(self) -> None:
         self.model = None
+        self.attributes: dict[str, object] = {}
 
     def _load(self):
         if self.model is None:
             import os
             os.environ.setdefault("NO_TORCH_COMPILE", "1")
             import torch
+            if not torch.cuda.is_available():
+                raise RuntimeError(
+                    "CUDA est indisponible : Kyutai TTS nécessite une carte graphique NVIDIA compatible CUDA."
+                )
             torch._dynamo.config.disable = True
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
             from moshi.models.loaders import CheckpointInfo
             from moshi.models.tts import DEFAULT_DSM_TTS_REPO, TTSModel
-            device = "cuda" if torch.cuda.is_available() else "cpu"
             info = CheckpointInfo.from_hf_repo(DEFAULT_DSM_TTS_REPO)
-            self.model = TTSModel.from_checkpoint_info(info, n_q=32, temp=0.5, device=device)
+            self.model = TTSModel.from_checkpoint_info(info, n_q=32, temp=0.5, device="cuda")
         return self.model
+
+    def _voice_attributes(self, prompt: str):
+        if prompt not in self.attributes:
+            model = self._load()
+            voice_path = model.get_voice_path(prompt)
+            self.attributes[prompt] = model.make_condition_attributes([voice_path], cfg_coef=2.0)
+        return self.attributes[prompt]
 
     def download(self, req: dict) -> dict:
         model = self._load()
-        model.get_voice_path(req.get("voice_prompt", "unmute-prod-website/fabieng-enhanced-v2.wav"))
+        for prompt in self.DEFAULT_VOICES:
+            model.get_voice_path(prompt)
         return {}
 
     def synth(self, req: dict) -> dict:
@@ -135,15 +177,18 @@ class Kyutai:
         import torch
         model = self._load()
         entries = model.prepare_script([req["text"]], padding_between=1)
-        voice_path = model.get_voice_path(req["voice"]["prompt"])
-        attributes = model.make_condition_attributes([voice_path], cfg_coef=2.0)
-        result = model.generate([entries], [attributes])
-        pcms = []
-        with model.mimi.streaming(1), torch.no_grad():
-            for frame in result.frames[model.delay_steps:]:
-                pcm = model.mimi.decode(frame[:, 1:, :]).cpu().numpy()
-                pcms.append(np.clip(pcm[0, 0], -1, 1))
-        audio = np.concatenate(pcms, axis=-1) if pcms else np.zeros(0, dtype=np.float32)
+        attributes = self._voice_attributes(req["voice"]["prompt"])
+        with torch.inference_mode():
+            result = model.generate([entries], [attributes])
+            pcms = []
+            with model.mimi.streaming(1):
+                for frame in result.frames[model.delay_steps:]:
+                    pcm = model.mimi.decode(frame[:, 1:, :])
+                    pcms.append(pcm[0, 0])
+            if pcms:
+                audio = torch.cat(pcms, dim=-1).clamp(-1.0, 1.0).float().cpu().numpy()
+            else:
+                audio = np.zeros(0, dtype=np.float32)
         write_array(req["out"], audio, model.mimi.sample_rate)
         return {"sr": model.mimi.sample_rate}
 

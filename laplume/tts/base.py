@@ -46,6 +46,7 @@ class Engine(ABC):
     label: str = ""
     online: bool = False         # needs internet
     slow: bool = False           # never chosen automatically (cloned voice)
+    heavy: bool = False          # GPU/CPU-heavy neural model: keep prefetch & preload light
     paid: bool = False
     max_chars: int = 550
     speed_range: tuple[float, float] = (0.25, 4.0)
@@ -129,8 +130,8 @@ def smooth_audio(audio: np.ndarray, sr: int, fade_ms: int = 8) -> np.ndarray:
         audio = audio.mean(axis=1)
     audio = audio.copy()
     rms = float(np.sqrt(np.mean(audio * audio)))
-    if 0.008 < rms < 0.25:
-        gain = min(2.2, 0.14 / rms)
+    if rms > 0.008:
+        gain = max(0.35, min(2.2, 0.14 / rms))
         peak = float(np.max(np.abs(audio)))
         if peak * gain > 0.92:
             gain = 0.92 / peak
@@ -141,6 +142,53 @@ def smooth_audio(audio: np.ndarray, sr: int, fade_ms: int = 8) -> np.ndarray:
         audio[:fade] *= ramp
         audio[-fade:] *= ramp[::-1]
     return audio
+
+
+def time_stretch(audio: np.ndarray, sr: int, speed: float) -> np.ndarray:
+    """Pitch-preserving WSOLA time-stretch so engines without native speed obey *speed*."""
+    if len(audio) == 0 or sr <= 0 or abs(speed - 1.0) < 0.01:
+        return audio
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    win = max(256, int(sr * 0.040) & ~1)      # ~40 ms even window
+    hop_out = win // 2                        # 50 % Hann overlap (exact COLA)
+    if len(audio) < win * 2:
+        return audio
+    hop_in = max(1, int(round(hop_out * float(speed))))
+    delta = win // 4                          # ~10 ms search radius (~1-2 pitch periods)
+    hann = np.hanning(win).astype(np.float32)
+
+    n_frames = max(1, int((len(audio) - win) / hop_in) + 1)
+    out = np.zeros((n_frames - 1) * hop_out + win, dtype=np.float32)
+
+    # First frame copied directly at offset 0
+    out[:win] += audio[:win] * hann
+    prev_in = 0
+
+    for k in range(1, n_frames):
+        target = k * hop_in
+        if target + win > len(audio):
+            break
+        ref_start = prev_in + hop_out
+        if ref_start + win <= len(audio):
+            ref = audio[ref_start:ref_start + win]
+            lo = max(0, target - delta)
+            hi = min(len(audio) - win, target + delta)
+            if hi > lo:
+                region = audio[lo:hi + win]
+                corr = np.correlate(region, ref, mode="valid")
+                best = lo + int(np.argmax(corr))
+            else:
+                best = target
+        else:
+            best = target
+        pos_out = k * hop_out
+        out[pos_out:pos_out + win] += audio[best:best + win] * hann
+        prev_in = best
+
+    valid_len = min(len(out), int(round(len(audio) / float(speed))))
+    return out[:max(win, valid_len)]
 
 
 def finish_audio(audio: np.ndarray, volume: float) -> np.ndarray:

@@ -51,6 +51,7 @@ class AudioCache:
         self._max_disk_bytes = max_disk_bytes
         self._items: OrderedDict[tuple, tuple[bytes, int]] = OrderedDict()
         self._bytes = 0
+        self._disk_writes = 0
         self._lock = threading.Lock()
         self._inflight: dict[tuple, threading.Event] = {}
 
@@ -106,7 +107,9 @@ class AudioCache:
                 tmp = disk.with_suffix(".tmp")
                 tmp.write_bytes(_HEADER.pack(b"LPL2", int(sr)) + pcm)
                 os.replace(tmp, disk)
-                self._prune_disk()
+                self._disk_writes += 1
+                if self._disk_writes % 20 == 0:
+                    self._prune_disk()
             except OSError:
                 pass
 

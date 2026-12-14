@@ -2,15 +2,28 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSlider, QWidget
 
 from laplume.ui import theme
 
 from .icon_button import IconButton, IconLabel
 
+SPEED_OPTIONS: tuple[int, ...] = (100, 125, 135, 145, 150, 175, 200)
+
+
+def nearest_speed(value: int) -> int:
+    """Snap any saved speed (in hundredths) to the closest option in SPEED_OPTIONS."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return 100
+    return min(SPEED_OPTIONS, key=lambda opt: abs(opt - v))
+
 
 def speed_label(value: int) -> str:
-    """'1,25×' from a slider value in hundredths."""
+    """'1×' or '1,25×' from a speed value in hundredths."""
+    if value % 100 == 0:
+        return f"{value // 100}×"
     return f"{value / 100:.2f}×".replace(".", ",")
 
 
@@ -66,17 +79,14 @@ class TransportBar(QWidget):
 
         row.addSpacing(s["m"])
         row.addWidget(IconLabel("gauge", "Vitesse de lecture"))
-        self.speed = QSlider(Qt.Horizontal)
-        self.speed.setRange(25, 400)
-        self.speed.setSingleStep(5)
-        self.speed.setPageStep(25)
-        self.speed.setFixedWidth(110)
+        self.speed = QComboBox()
+        for opt in SPEED_OPTIONS:
+            self.speed.addItem(speed_label(opt), opt)
+        self.speed.setFixedWidth(84)
         self.speed.setAccessibleName("Vitesse")
-        self.speed_value = QLabel(speed_label(100))
-        self.speed_value.setMinimumWidth(44)
-        self.speed.valueChanged.connect(self._on_speed)
+        self.speed.setToolTip("Vitesse de lecture (1× à 2×)")
+        self.speed.currentIndexChanged.connect(self._on_speed)
         row.addWidget(self.speed)
-        row.addWidget(self.speed_value)
 
         row.addWidget(IconLabel("volume-2", "Volume"))
         self.volume = QSlider(Qt.Horizontal)
@@ -113,18 +123,26 @@ class TransportBar(QWidget):
             self.progress.blockSignals(False)
         self.progress_label.setText(f"{per_mille // 10} %")
 
+    def set_speed(self, value: int, emit: bool = False) -> None:
+        """Select the closest allowed speed value in the dropdown."""
+        snapped = nearest_speed(value)
+        idx = max(0, self.speed.findData(snapped))
+        if not emit:
+            self.speed.blockSignals(True)
+        self.speed.setCurrentIndex(idx)
+        if not emit:
+            self.speed.blockSignals(False)
+
     def set_audio_values(self, speed: int, volume: int) -> None:
         """Initial values, without emitting change signals."""
-        for slider, value in ((self.speed, speed), (self.volume, volume)):
-            slider.blockSignals(True)
-            slider.setValue(value)
-            slider.blockSignals(False)
-        self.speed_value.setText(speed_label(speed))
+        self.set_speed(speed, emit=False)
+        self.volume.blockSignals(True)
+        self.volume.setValue(volume)
+        self.volume.blockSignals(False)
         self.volume_value.setText(f"{volume} %")
 
-    def _on_speed(self, value: int) -> None:
-        value = int(round(value / 5) * 5)
-        self.speed_value.setText(speed_label(value))
+    def _on_speed(self, _index: int) -> None:
+        value = int(self.speed.currentData() or 100)
         self.speed_changed.emit(value)
 
     def _on_volume(self, value: int) -> None:

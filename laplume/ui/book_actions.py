@@ -97,10 +97,20 @@ class BookActions:
         if book:
             SummaryDialog(self.window, book, self._title(path)).exec()
 
+    def _clear_reader(self) -> None:
+        """Stop reading and return the reading pane to the welcome screen."""
+        self.window.reading.set_book(None)
+        self.window.book = None
+        self.window.transport.set_progress(0, 1)
+        self.window.reader.show_message(
+            "Ouvrez un livre depuis la bibliothèque,\nou glissez un fichier (EPUB, PDF, DOCX, TXT) dans la fenêtre."
+        )
+        self.window._set_status("")
+
     def remove(self, path: str) -> None:
         """Retirer de la liste."""
         if self.window.book and self.window.book.path == path:
-            self.window.reading.stop()
+            self._clear_reader()
         self.window.library.remove(path)
 
     def clear(self, _path: str = "") -> None:
@@ -109,7 +119,7 @@ class BookActions:
                                       "Retirer tous les livres de la bibliothèque ?\n"
                                       "Les fichiers ne sont pas supprimés et les positions de lecture sont gardées.")
         if answer == QMessageBox.Yes:
-            self.window.reading.stop()
+            self._clear_reader()
             self.window.library.clear()
 
     # ── Export ───────────────────────────────────────────────────────────────

@@ -144,8 +144,14 @@ class ReadingController(QObject):
         segments = self._playback_segments(resolver)
         starts = [s.start for s in segments]
         start = min(bisect.bisect_left(starts, self.base[self.index].start), max(0, len(segments) - 1))
-        loader = BookPreloader(segments, max(0, start), resolver, self.params(),
-                               limit=3 if self.catalog.is_slow(main["id"]) else 8)
+        main_engine = get_engine(main["engine"])
+        if main["engine"] == "kyutai":
+            limit = 1
+        elif self.catalog.is_slow(main["id"]) or bool(main_engine and main_engine.heavy):
+            limit = 2
+        else:
+            limit = 8
+        loader = BookPreloader(segments, max(0, start), resolver, self.params(), limit=limit)
         loader.progress.connect(lambda done, total, l=loader: l is self._preloader and self.state == IDLE
                                 and self.status.emit(f"Pré-génération des voix… {done}/{total} passages prêts"))
         loader.finished_batch.connect(lambda done, l=loader: l is self._preloader and self.state == IDLE
@@ -256,15 +262,18 @@ class ReadingController(QObject):
     def _playback_segments(self, resolver: VoiceResolver) -> list[Segment]:
         if self.live and self._live_segments is not None:
             return self._live_segments
-        def needs_short(seg: Segment) -> bool:
+        out: list[Segment] = []
+        for seg in self.base:
             voice = resolver.voice_for(seg) or {}
             engine = get_engine(voice.get("engine", ""))
-            return self.catalog.is_slow(voice.get("id", "")) or bool(engine and engine.max_chars <= 200)
-        limit = CLONED_VOICE_SEGMENT_CHARS
-        main_eng = get_engine((resolver.main_voice() or {}).get("engine", ""))
-        if main_eng and main_eng.max_chars < limit:
-            limit = main_eng.max_chars
-        return split_segments(self.base, limit, needs_short)
+            limit = engine.max_chars if engine else CLONED_VOICE_SEGMENT_CHARS
+            if self.catalog.is_slow(voice.get("id", "")):
+                limit = min(limit, CLONED_VOICE_SEGMENT_CHARS)
+            if len(seg.text) > limit:
+                out.extend(split_segments([seg], limit))
+            else:
+                out.append(seg)
+        return out
 
     def _start_worker(self, resolver: VoiceResolver) -> None:
         self._stop_preloader()

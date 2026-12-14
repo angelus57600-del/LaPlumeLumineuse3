@@ -22,11 +22,13 @@ from pathlib import Path
 from laplume.storage import paths
 
 from .base import (Audio, Engine, EngineError, SynthRequest, decode_audio_file, finish_audio,
-                   remove_quietly, smooth_audio, temp_audio_path, trim_silence)
+                   remove_quietly, smooth_audio, temp_audio_path, time_stretch, trim_silence)
 
 log = logging.getLogger(__name__)
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+BELOW_NORMAL = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+WORKER_FLAGS = NO_WINDOW | BELOW_NORMAL
 MARKER = ".laplume_ready"
 
 
@@ -128,7 +130,7 @@ class WorkerClient:
         self._process = subprocess.Popen(
             [python_exe(), "-u", worker_script(), "--env", str(env_dir(self.env)), "--engine", self.engine],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._log, text=True, encoding="utf-8",
-            env=env, creationflags=NO_WINDOW, cwd=str(paths.PROGRAM_DIR))
+            env=env, creationflags=WORKER_FLAGS, cwd=str(paths.PROGRAM_DIR))
 
     def request(self, payload: dict) -> dict:
         """Send one request and wait for its reply (one request at a time)."""
@@ -174,6 +176,17 @@ class WorkerClient:
         if self._log:
             self._log.close()
             self._log = None
+
+    @classmethod
+    def close_unused(cls, keep_engine: str = "") -> None:
+        """Stop running workers other than *keep_engine* to free GPU VRAM and RAM."""
+        for client in cls._all:
+            if client.engine != keep_engine and client._process is not None:
+                if client._lock.acquire(blocking=False):
+                    try:
+                        client.close()
+                    finally:
+                        client._lock.release()
 
     @classmethod
     def close_all(cls) -> None:
@@ -247,4 +260,5 @@ class IsolatedEngine(Engine):
         finally:
             remove_quietly(out)
         audio = trim_silence(audio, sr)
+        audio = time_stretch(audio, sr, self.clamp_speed(request.speed))
         return finish_audio(smooth_audio(audio, sr), request.volume), sr

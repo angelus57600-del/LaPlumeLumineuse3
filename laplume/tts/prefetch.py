@@ -23,7 +23,8 @@ from .resolver import ReadingParams, VoiceResolver
 
 log = logging.getLogger(__name__)
 
-PREFETCH_AHEAD = 10       # segments prepared in advance
+PREFETCH_AHEAD = 8        # segments prepared in advance for lightweight engines (Piper)
+PREFETCH_AHEAD_HEAVY = 2  # lighter buffer for heavy GPU/CPU neural engines (Kyutai/Pocket)
 MAX_SILENT = 4            # consecutive failures before giving up
 
 
@@ -226,9 +227,15 @@ class ReadingWorker(QThread):
                     if self._stop.is_set():
                         return
 
+    def _is_heavy_main(self) -> bool:
+        voice = self.resolver.main_voice()
+        engine = get_engine(voice.get("engine", "")) if voice else None
+        return bool(engine and (engine.heavy or engine.slow))
+
     # ── Playback loop ────────────────────────────────────────────────────────
     def run(self) -> None:
-        prepared: queue.Queue = queue.Queue(maxsize=PREFETCH_AHEAD)
+        ahead = PREFETCH_AHEAD_HEAVY if self._is_heavy_main() else PREFETCH_AHEAD
+        prepared: queue.Queue = queue.Queue(maxsize=ahead)
         producer = threading.Thread(target=self._producer, args=(prepared,), daemon=True)
         producer.start()
         silent = 0

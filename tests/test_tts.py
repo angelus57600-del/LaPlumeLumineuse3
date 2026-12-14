@@ -255,3 +255,20 @@ def test_local_engine_permission_error_falls_back_to_piper():
     finally:
         prefetch.get_engine = original
     assert sr == 22050 and len(audio) == 100
+
+
+def test_all_engines_support_speed_presets_and_time_stretch():
+    import numpy as np
+    from laplume.tts.base import all_engines, time_stretch
+
+    for engine in all_engines():
+        for preset in (1.0, 1.25, 1.35, 1.45, 1.5, 1.75, 2.0):
+            assert engine.clamp_speed(preset) == pytest.approx(preset), (engine.name, preset)
+
+    sr = 24000
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    tone = 0.3 * np.sin(2 * np.pi * 220 * t).astype(np.float32)
+    assert np.array_equal(time_stretch(tone, sr, 1.0), tone)
+    faster = time_stretch(tone, sr, 1.35)
+    assert abs(len(faster) - int(round(sr / 1.35))) < 64
+    assert float(np.max(np.abs(faster))) <= 1.0

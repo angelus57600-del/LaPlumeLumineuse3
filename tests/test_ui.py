@@ -82,4 +82,14 @@ def test_main_window_builds(app, user_dir):
     assert len(window.theme_menu.actions()) > 6
     window.refresh_app()
     assert window.status.text() == "Logiciel rafraîchi."
+    assert [window.transport.speed.itemData(i) for i in range(window.transport.speed.count())] == [
+        100, 125, 135, 145, 150, 175, 200
+    ]
+    window.transport.set_speed(135, emit=True)
+    assert window.config.get("speed") == 135
+    window.reset_settings()
+    assert window.config.get("speed") == 100
+    assert window.transport.speed.currentData() == 100
+    assert window.btn_remove_book is not None
+    assert window.library_panel.btn_clear is not None
     window.close()
