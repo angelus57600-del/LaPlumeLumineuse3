@@ -79,8 +79,11 @@ def test_cloned_voice_split_at_280():
 
 
 def test_speaker_and_gender():
-    assert detect_dialogue_speaker("— Je suis là, dit Harbour.") == "Harbour"
+    assert detect_dialogue_speaker("— Je suis là, dit Harbour.") == ""
     assert detect_dialogue_speaker("Aldric : Je suis là.") == "Aldric"
+    assert detect_dialogue_speaker("lunia:Bonjour !") == "Lunia"
+    assert detect_dialogue_speaker("Jean-Luc : Salut") == "Jean-Luc"
+    assert detect_dialogue_speaker("Narrateur : Il pleut.") == ""
     assert detect_dialogue_speaker("— Silence, dit nature.") == ""
     assert detect_dialogue_speaker("Il : rien") == ""
     assert detect_speaker_gender("— Viens, dit-elle.") == "F"
@@ -90,7 +93,7 @@ def test_speaker_and_gender():
 def test_analysis_filters_false_characters_and_toc():
     text = prepare_book_text(BOOK)
     analysis = analyze_book(text)
-    assert set(analysis.characters) == {"Aldric", "Melphina"}
+    assert set(analysis.characters) == {"Melphina"}
     assert all("◆" not in c.title for c in analysis.chapters)
     assert [c.title for c in analysis.chapters] == ["Chapitre 1", "Chapitre 2"]
     late = text.index("Melphina : Je suis là.")
@@ -102,9 +105,9 @@ def test_analysis_filters_false_characters_and_toc():
 
 def test_live_reading_analysis_uses_only_known_characters():
     segments = make_segments(prepare_book_text(BOOK))
-    analyzed = analyze_for_live_reading(segments, {"Aldric"})
+    analyzed = analyze_for_live_reading(segments, {"Melphina"})
     speakers = {a["speaker"] for a in analyzed}
-    assert "Aldric" in speakers and "nature" not in speakers and "Melphina" not in speakers
+    assert "Melphina" in speakers and "nature" not in speakers and "Aldric" not in speakers
     assert any(a["type"] == "narration" and a["speaker"] == "Narrateur" for a in analyzed)
 
 
@@ -128,3 +131,23 @@ def test_updater_version_comparison():
     assert is_newer("v3.0.1", "3.0.0") is True
     assert is_newer("3.0.0", "3.0.0") is False
     assert is_newer("2.9.9", "3.0.0") is False
+
+
+def test_read_odt_preserves_paragraphs(tmp_path):
+    from odf.opendocument import OpenDocumentText
+    from odf.text import P
+    from laplume.core.book import load_book
+
+    odt_path = tmp_path / "test.odt"
+    doc = OpenDocumentText()
+    for line in ("La pluie tombait.", "Lunia : Bonjour !", "Le vent soufflait."):
+        doc.text.addElement(P(text=line))
+    doc.save(str(odt_path))
+
+    book = load_book(str(odt_path))
+    assert list(book.analysis.characters) == ["Lunia"]
+    assert [(s.meta["speaker"], s.text) for s in book.segments] == [
+        ("Narrateur", "La pluie tombait."),
+        ("Lunia", "Bonjour!"),
+        ("Narrateur", "Le vent soufflait."),
+    ]

@@ -1,6 +1,8 @@
 """« Gérer les voix » : my voices, adding Piper voices, sharing."""
 from __future__ import annotations
 
+from laplume.tts.natural import preferred_clone_index
+
 import re
 import shutil
 from pathlib import Path
@@ -15,9 +17,16 @@ from laplume.tts.voice_pack import EXTENSION, VoicePackError, export_voice, impo
 
 from .base import Dialog
 from .piper_download import PiperDownloadDialog
+from .voice_recorder import VoiceRecorderDialog, convert_to_reference_wav
 
-ENGINE_NAMES = {"piper": "Piper"}
-GENDERS = ["homme", "femme", "neutre"]
+ENGINE_NAMES = {
+    "piper": "Piper",
+    "edge": "Microsoft Edge",
+    "pocket": "Pocket TTS (clonage)",
+    "kyutai": "Kyutai TTS",
+    "qwen_clone": "Qwen3-TTS Base (clonage)",
+}
+GENDERS = ["homme", "femme", "enfant", "neutre"]
 
 
 def _safe_name(name: str) -> str:
@@ -52,8 +61,11 @@ class VoiceManagerDialog(Dialog):
         self.body.addLayout(manage)
 
         grid = QGridLayout()
-        actions = (("Télécharger des voix Piper…", self._download_piper),
-                   ("Ajouter une voix Piper (.onnx)…", self._add_piper))
+        actions = (("Enregistrer ma voix au micro…", self._record_voice),
+                   ("Importer un fichier audio (.wav / .mp3)…", self._add_local_clone),
+                   ("Télécharger des voix Piper…", self._download_piper),
+                   ("Ajouter une voix Piper (.onnx)…", self._add_piper),
+                   ("Ajouter une voix Edge…", self._add_edge))
         for index, (label, slot) in enumerate(actions):
             button = QPushButton(label)
             button.clicked.connect(slot)
@@ -175,6 +187,47 @@ class VoiceManagerDialog(Dialog):
                               "gender": self._ask_gender("Ajouter une voix Piper"),
                               "path": paths.to_portable(dest),
                               "config_path": paths.to_portable(dest.with_suffix(".onnx.json"))})
+
+    def _record_voice(self) -> None:
+        dialog = VoiceRecorderDialog(self, self.config)
+        dialog.voice_saved.connect(lambda _v: (self._refresh(), self.voices_changed.emit()))
+        dialog.exec()
+
+    def _add_local_clone(self) -> None:
+        audio_path, _ = QFileDialog.getOpenFileName(
+            self, "Importer un fichier audio (.wav ou .mp3)", "",
+            "Fichiers audio (*.wav *.mp3 *.flac *.ogg);;Tous les fichiers (*.*)",
+        )
+        if not audio_path:
+            return
+        engine_label, ok = QInputDialog.getItem(
+            self, "Moteur de clonage local", "Moteur hors ligne :",
+            ["Pocket TTS (processeur)", "Qwen3-TTS Base (NVIDIA)"], preferred_clone_index(), False,
+        )
+        if not ok:
+            return
+        engine = "pocket" if engine_label.startswith("Pocket") else "qwen_clone"
+        name = self._ask("Importer un extrait vocal", "Nom de la voix (ex. Ma voix, Enfant…) :", Path(audio_path).stem)
+        if not name:
+            return
+        gender = self._ask_gender("Importer un extrait vocal")
+        paths.RECORDED_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        dest = paths.RECORDED_VOICES_DIR / f"{_safe_name(name)}.wav"
+        try:
+            convert_to_reference_wav(Path(audio_path), dest)
+        except Exception as exc:
+            QMessageBox.warning(self, "Import audio impossible", f"Impossible de convertir ce fichier audio :\n{exc}")
+            return
+        portable = paths.to_portable(dest)
+        prefix = "POCKET" if engine == "pocket" else "QWEN_CLONE"
+        self._store(engine, {
+            "id": f"{prefix}::{_safe_name(name)}",
+            "name": f"{name} ({gender})" if gender else name,
+            "language": "fr",
+            "gender": gender,
+            "prompt": portable,
+            "speaker_wav": portable,
+        })
 
     def _add_edge(self) -> None:
         voice_id = self._ask("Ajouter une voix Edge", "Identifiant Edge (ex. fr-CA-SylvieNeural) :")

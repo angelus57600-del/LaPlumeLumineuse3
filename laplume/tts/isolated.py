@@ -50,7 +50,11 @@ ENVIRONMENTS: dict[str, EnvSpec] = {
                    "https://download.pytorch.org/whl/cu126", "environ 2 Go, plus les modèles", ["kyutai"],
                    min_free_gb=8.0),
     # On Windows, the PyPI build of PyTorch is the processor-only one.
-    "cpu": EnvSpec("cpu", ["pocket-tts", "torch"], "", "environ 400 Mo", ["pocket"], min_free_gb=1.5),
+    "cpu": EnvSpec("cpu", ["pocket-tts", "torch", "tokenizers==0.22.2"], "", "environ 400 Mo", ["pocket"], min_free_gb=1.5),
+    # Qwen3-TTS VoiceDesign: original voice creation from text description (CUDA accelerated).
+    "qwen": EnvSpec("qwen", ["qwen-tts", "torch==2.9.1+cu126", "torchaudio==2.9.1+cu126"],
+                    "https://download.pytorch.org/whl/cu126", "environ 3,5 Go (Qwen3-TTS VoiceDesign)",
+                    ["qwen_design"], min_free_gb=6.0),
 }
 
 
@@ -85,6 +89,7 @@ def env_dir(env: str) -> Path:
 ENV_SENTINELS: dict[str, tuple[str, ...]] = {
     "cpu": ("pocket_tts", "__init__.py"),
     "gpu": ("moshi", "__init__.py"),
+    "qwen": ("qwen_tts", "__init__.py"),
 }
 
 
@@ -121,12 +126,15 @@ class WorkerClient:
         WorkerClient._all.append(self)
 
     def _start(self) -> None:
+        if self.engine in ("qwen_clone", "qwen_design", "kyutai"):
+            self.close_unused(keep_engine=self.engine)
         paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
         paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         self._log = open(paths.LOGS_DIR / f"moteur_{self.engine}.log", "a", encoding="utf-8")
         hf_cache = str(paths.HF_CACHE_DIR)
         env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
-               "HF_HOME": hf_cache, "HF_HUB_CACHE": hf_cache}
+               "HF_HOME": hf_cache, "HF_HUB_CACHE": hf_cache,
+               "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
         self._process = subprocess.Popen(
             [python_exe(), "-u", worker_script(), "--env", str(env_dir(self.env)), "--engine", self.engine],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._log, text=True, encoding="utf-8",

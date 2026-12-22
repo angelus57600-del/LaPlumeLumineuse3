@@ -34,12 +34,27 @@ class Segment:
 
 
 # ── Dialogue speaker & gender ────────────────────────────────────────────────
+NARRATOR = "Narrateur"
+
+# Strict "Nom : Dialogue" format at start of line/paragraph:
+# - case-insensitive, handles accents, hyphens, apostrophes, and compound names (up to 3 words)
+# - optional whitespace before and/or after ':'
+_NAME_PART = r"[^\W\d_]+(?:['’‐‑-][^\W\d_]+)*"
 _RE_COLON_SPEAKER = re.compile(
-    r"^\s*(?!(?:Le|La|Les|L|Un|Une|Des|Du|Au|Ce|Cette|Ces|Il|Elle|Ils|Elles|Je|Tu|Nous"
-    r"|Vous|On|Se|Son|Sa|Ses|Leur|Mon|Ma|Puis|Car|Mais|Et|Ou|Donc|Or|Ni|Plus|Tout|Tous"
-    r"|Sans|Sur|Dans|Pour)\b)([A-ZÀ-Ý][\wÀ-ÿ]{1,17}(?:\s+[A-ZÀ-Ý][\wÀ-ÿ]{1,17})?)\s*:\s+(.+?)\s*$",
-    re.UNICODE,
+    rf"^({_NAME_PART}(?:[^\S\r\n]+{_NAME_PART}){{0,2}})[^\S\r\n]*:[^\S\r\n]*(.+)$"
 )
+COLON_FORBIDDEN_WORDS = {
+    "le", "la", "les", "l", "un", "une", "des", "du", "au", "aux", "ce", "cette", "ces",
+    "il", "elle", "ils", "elles", "je", "tu", "nous", "vous", "on", "se", "son", "sa", "ses",
+    "leur", "leurs", "mon", "ma", "mes", "ton", "ta", "tes", "mais", "donc", "car", "ni",
+    "or", "et", "ou", "si", "alors", "après", "avant", "pendant", "plus", "très", "tout",
+    "tous", "toute", "toutes", "même", "sans", "sous", "sur", "dans", "pour", "par", "vers",
+    "entre", "depuis", "aussi", "encore", "bien", "trop", "peu", "déjà", "pas", "rien",
+    "jamais", "puis", "ensuite", "enfin", "soudain", "chapitre", "prologue", "épilogue",
+    "note", "attention", "remarque", "exemple", "avertissement", "rappel", "conseil",
+    "source", "titre", "auteur", "date", "lieu", "scène", "acte", "partie", "tome", "volume",
+    "http", "https", "ftp", "mailto",
+}
 SPEECH_VERBS = (
     "dit|répondit|demanda|s'écria|cria|murmura|chuchota|souffla|gronda|hurla|reprit|ajouta"
     "|lança|déclara|s'exclama|continua|commença|soupira|articula|chanta|hésita|insista"
@@ -55,19 +70,53 @@ _RE_SHE = re.compile(r"\belle\s+" + _VERBS_SHORT + r"\b", re.IGNORECASE)
 DIALOGUE_STARTS = ("—", "–", "«", '"', "“")
 
 
-def detect_dialogue_speaker(text: str) -> str:
-    """Return the speaker of a dialogue paragraph, or '' when unknown.
+def _normalize_speaker_name(raw_name: str) -> str:
+    """Normalize a speaker name while preserving intentional mixed casing."""
+    cleaned = re.sub(r"\s+", " ", raw_name.strip())
+    cleaned = cleaned.translate(str.maketrans("’‐‑", "'--"))
+    if cleaned.lower() in ("narrateur", "narratrice"):
+        return NARRATOR
+    if cleaned.islower() or cleaned.isupper():
+        return cleaned.title()
+    return cleaned
 
-    Handles « Aldric : texte » and « — texte, dit Harbour. ».
+
+def parse_colon_dialogue(text: str) -> tuple[str, str] | None:
+    """Parse a strict ``Nom : Dialogue`` line and return ``(speaker, dialogue)`` or None.
+
+    Accepts optional spaces around ``:``, is case-insensitive, and supports
+    accents, hyphens, apostrophes, and compound names. Never matches URLs or
+    common French function words / structural labels.
     """
-    t = text.strip()
+    t = (text or "").strip()
     match = _RE_COLON_SPEAKER.match(t)
-    if match:
-        return match.group(1).strip()
-    if t.startswith(DIALOGUE_STARTS):
-        said = _RE_SAID.search(t)
-        if said:
-            return said.group(1)
+    if not match:
+        return None
+    raw_name = re.sub(r"\s+", " ", match.group(1).strip())
+    dialogue = match.group(2).strip()
+    if not raw_name or not dialogue or len(raw_name) > 40 or dialogue.startswith("//"):
+        return None
+    words = raw_name.split()
+    if len(words) > 3:
+        return None
+    if words[0].lower() in COLON_FORBIDDEN_WORDS:
+        return None
+    if len(words) > 1 and all(w.lower() in COLON_FORBIDDEN_WORDS for w in words):
+        return None
+    return _normalize_speaker_name(raw_name), dialogue
+
+
+def strip_speaker_prefix(text: str) -> str:
+    """Remove a leading ``Nom :`` prefix so the speaker name is never read aloud."""
+    parsed = parse_colon_dialogue(text)
+    return parsed[1] if parsed else text
+
+
+def detect_dialogue_speaker(text: str) -> str:
+    """Return the speaker of a strict ``Nom : Dialogue`` line, or '' for narration."""
+    parsed = parse_colon_dialogue(text)
+    if parsed and parsed[0] != NARRATOR:
+        return parsed[0]
     return ""
 
 
@@ -81,8 +130,8 @@ def detect_speaker_gender(text: str) -> str:
 
 
 def is_dialogue(text: str) -> bool:
-    """True when the segment is a line of dialogue."""
-    return text.lstrip().startswith(DIALOGUE_STARTS) or bool(_RE_COLON_SPEAKER.match(text))
+    """True only when the text is a strict ``Nom : Dialogue`` character line."""
+    return bool(detect_dialogue_speaker(text))
 
 
 # ── Sentence grouping ────────────────────────────────────────────────────────
@@ -163,28 +212,37 @@ def make_segments(clean_text: str, max_chars: int = MAX_SEGMENT_CHARS) -> list[S
     """Cut the cleaned book into segments, skipping non-readable paragraphs."""
     segments: list[Segment] = []
     cursor = 0
-    for paragraph in clean_text.split("\n\n"):
+    for paragraph in clean_text.splitlines():
         para = paragraph.strip()
         if not para:
-            cursor += 2
+            cursor += 1
             continue
         start = clean_text.find(para, cursor)
         start = cursor if start < 0 else start
-        cursor = start + len(para) + 2
+        cursor = start + len(para) + 1
         if is_skippable(para):
             continue
-        speaker = detect_dialogue_speaker(para)
-        if len(para) <= max_chars:
-            segments.append(Segment(para, start, start + len(para), end_pause(para, True), speaker))
+        parsed = parse_colon_dialogue(para)
+        if parsed:
+            speaker, spoken = parsed
+            seg_type = "narration" if speaker == NARRATOR else "dialogue"
+            spoken_start = start + len(para) - len(spoken)
+        else:
+            speaker, spoken, seg_type = NARRATOR, para, "narration"
+            spoken_start = start
+        meta = {"type": seg_type, "speaker": speaker, "prefix_processed": True}
+        if len(spoken) <= max_chars:
+            segments.append(Segment(spoken, spoken_start, spoken_start + len(spoken),
+                                    end_pause(spoken, True), speaker, dict(meta)))
             continue
-        groups = group_sentences(para, max_chars)
-        offset = start
+        groups = group_sentences(spoken, max_chars)
+        offset = spoken_start
         for index, group in enumerate(groups):
             pos = clean_text.find(group, offset)
             offset = offset if pos < 0 else pos
             last = index == len(groups) - 1
             segments.append(Segment(group, offset, offset + len(group), end_pause(group, last),
-                                    detect_dialogue_speaker(group) or speaker))
+                                    speaker, dict(meta)))
             offset += len(group)
     return segments
 

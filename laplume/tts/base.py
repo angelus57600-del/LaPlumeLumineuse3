@@ -32,6 +32,8 @@ class SynthRequest:
     pitch: str = "+0Hz"          # Edge-style pitch offset
     emotion: str = ""
     language: str = "fr"
+    voice_fx: dict | None = None
+    humanize: str = "off"
     stop: threading.Event = field(default_factory=threading.Event)
 
 
@@ -97,7 +99,7 @@ def get_engine(name: str) -> Engine | None:
     return _ENGINES.get(name)
 
 
-ENGINE_ORDER = ("piper", "pocket", "kyutai")
+ENGINE_ORDER = ("edge", "piper", "pocket", "kyutai")
 
 
 def all_engines() -> list[Engine]:
@@ -116,7 +118,7 @@ def _load_builtin_engines() -> None:
         return
     _BUILTINS_LOADED = True
     import importlib
-    for module in ("piper", "natural"):
+    for module in ("piper", "edge", "natural"):
         importlib.import_module(f"{__package__}.{module}")   # each module registers itself
 
 

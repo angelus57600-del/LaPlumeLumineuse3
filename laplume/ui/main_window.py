@@ -31,6 +31,7 @@ from laplume.tts.base import get_engine
 from laplume.tts.isolated import WorkerClient
 from laplume.tts.player import current_output_name, set_output_device
 from laplume.ui.dialogs.voice_manager import VoiceManagerDialog
+from laplume.ui.dialogs.voice_studio import VoiceStudioDialog
 from laplume.ui.library_controller import LibraryController
 from laplume.ui.reading_controller import PAUSED, PLAYING, PREPARING, ReadingController
 from laplume.ui.widgets.book_card import pretty_title
@@ -85,6 +86,10 @@ class MainWindow(QMainWindow):
         self.reading = ReadingController(self.config, self.catalog)
         self.book: LoadedBook | None = None
         self._voice_test: VoiceTestWorker | None = None
+        self._fx_debounce = QTimer(self)
+        self._fx_debounce.setSingleShot(True)
+        self._fx_debounce.setInterval(150)
+        self._fx_debounce.timeout.connect(self._apply_live_voice_fx)
         self._update_checker: UpdateChecker | None = None
         self._update_downloader: UpdateDownloader | None = None
 
@@ -311,10 +316,17 @@ class MainWindow(QMainWindow):
         sp.voice_changed.connect(lambda vid: self._set_voice("selected_voice", vid))
         sp.male_voice_changed.connect(lambda vid: self._set_voice("voice_male_id", vid))
         sp.female_voice_changed.connect(lambda vid: self._set_voice("voice_female_id", vid))
+        sp.voice_fx_changed.connect(self._on_voice_fx)
+        sp.humanize_changed.connect(self._on_humanize)
+        sp.profile_applied.connect(self._on_profile_applied)
+        sp.save_profile_requested.connect(self._on_save_profile)
+        sp.rename_profile_requested.connect(self._on_rename_profile)
+        sp.delete_profile_requested.connect(self._on_delete_profile)
         sp.language_changed.connect(self._on_language)
         sp.test_voice_requested.connect(self.test_voice)
         sp.cancel_test_requested.connect(self.cancel_voice_test)
         sp.manage_voices_requested.connect(self.manage_voices)
+        sp.voice_studio_requested.connect(self.open_voice_studio)
         sp.emotion_toggled.connect(lambda on: self._set_reading_option("emotion_mode", on))
         sp.cinematic_toggled.connect(lambda on: self._set_reading_option("cinematic_mode", on))
         sp.live_reading_requested.connect(rd.toggle_live)
@@ -698,6 +710,59 @@ class MainWindow(QMainWindow):
             self.config.save()
 
     # ── Voices ───────────────────────────────────────────────────────────────
+    def _apply_live_voice_fx(self) -> None:
+        if self._voice_test and self._voice_test.isRunning():
+            self._voice_test.notify_fx_changed()
+        self.reading.settings_changed()
+
+    def _on_voice_fx(self, fx: dict) -> None:
+        self.config.set("voice_fx", fx)
+        self._fx_debounce.start()
+
+    def _on_humanize(self, level: str) -> None:
+        self.config.set("humanize", level)
+        self._fx_debounce.start()
+
+    def _on_profile_applied(self, profile: dict) -> None:
+        base_vid = profile.get("base_voice_id", "")
+        if base_vid and self.catalog.get(base_vid):
+            self._set_voice("selected_voice", base_vid)
+            self._refresh_voices()
+        if profile.get("voice_fx"):
+            self.config.set("voice_fx", dict(profile["voice_fx"]))
+        if profile.get("humanize"):
+            self.config.set("humanize", profile["humanize"])
+        self.settings_panel.set_values(self.config)
+        self.settings_panel.voice_fx_editor.set_profiles(self.config.voice_profiles(), profile.get("id", ""))
+        self.reading.settings_changed(immediate=True)
+        self._set_status(f"Profil de voix appliqué : {profile.get('name', '')}")
+
+    def _on_save_profile(self, name: str) -> None:
+        import re
+        slug = re.sub(r"[^\w\-]+", "_", name.lower()).strip("_") or "profil"
+        pid = f"PROFILE::{slug}"
+        voice = self.catalog.get(self.config.get("selected_voice")) or self.catalog.default_voice()
+        profile = {
+            "id": pid,
+            "name": name,
+            "base_voice_id": voice["id"] if voice else "",
+            "voice_fx": dict(self.settings_panel.voice_fx_editor.value()),
+            "humanize": self.config.get("humanize", "naturel"),
+        }
+        self.config.save_voice_profile(profile)
+        self.settings_panel.voice_fx_editor.set_profiles(self.config.voice_profiles(), pid)
+        self._set_status(f"Profil de voix enregistré : {name}")
+
+    def _on_rename_profile(self, profile_id: str, new_name: str) -> None:
+        if self.config.rename_voice_profile(profile_id, new_name):
+            self.settings_panel.voice_fx_editor.set_profiles(self.config.voice_profiles(), profile_id)
+            self._set_status(f"Profil renommé : {new_name}")
+
+    def _on_delete_profile(self, profile_id: str) -> None:
+        if self.config.delete_voice_profile(profile_id):
+            self.settings_panel.voice_fx_editor.set_profiles(self.config.voice_profiles())
+            self._set_status("Profil de voix supprimé.")
+
     def test_voice(self) -> None:
         """« Tester la voix » (can be cancelled)."""
         voice = self.catalog.get(self.config.get("selected_voice")) or self.catalog.default_voice()
@@ -706,7 +771,11 @@ class MainWindow(QMainWindow):
             return
         self.cancel_voice_test()
         worker = VoiceTestWorker(voice, int(self.config.get("speed", 100)) / 100,
-                                 int(self.config.get("volume", 95)) / 100)
+                                 int(self.config.get("volume", 95)) / 100,
+                                 voice_fx=self.config.get("voice_fx"),
+                                 humanize=self.config.get("humanize", "off"),
+                                 loop=True,
+                                 fx_provider=lambda: (self.config.get("voice_fx"), self.config.get("humanize", "off")))
         worker.status.connect(lambda msg: self.settings_panel.set_testing(True, msg))
         worker.done.connect(lambda msg: self.settings_panel.set_testing(False, msg))
         worker.failed.connect(lambda msg: self.settings_panel.set_testing(False, msg))
@@ -729,6 +798,18 @@ class MainWindow(QMainWindow):
         dialog.voices_changed.connect(self._refresh_voices)
         dialog.exec()
         self._refresh_voices()
+
+    def open_voice_studio(self) -> None:
+        """« Studio Vocal… » : full voice creation and modification studio."""
+        dialog = VoiceStudioDialog(
+            self, self.config, self.catalog,
+            language=self.config.get("ui_language", "fr"),
+            initial_voice_id=self.config.get("selected_voice", ""),
+        )
+        dialog.voices_changed.connect(self._refresh_voices)
+        dialog.exec()
+        self._refresh_voices()
+        self.settings_panel.voice_fx_editor.set_profiles(self.config.voice_profiles())
 
     def install_engine(self, engine_name: str) -> None:
         """The chosen voice needs an engine that is not installed yet."""

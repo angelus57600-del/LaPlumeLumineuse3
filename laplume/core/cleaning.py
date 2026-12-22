@@ -28,6 +28,11 @@ _TITLE_LINE = re.compile(
 )
 
 
+def _is_colon_dialogue_line(line: str) -> bool:
+    from .segmentation import parse_colon_dialogue
+    return parse_colon_dialogue(line) is not None
+
+
 def is_table_of_contents(paragraph: str) -> bool:
     """True for a block listing several chapters (a table of contents)."""
     return paragraph.count("◆") >= 3 or len(RE_CHAPTER.findall(paragraph)) >= 2
@@ -48,10 +53,6 @@ def is_skippable(paragraph: str) -> bool:
     if (RE_PROLOGUE.match(stripped) or RE_CHAPTER.match(stripped)) and len(stripped) < 160 \
             and not RE_SENTENCE.search(body):
         return True
-    if len(stripped) < 120 and not RE_SENTENCE.search(stripped):
-        # Short dialogue lines (— « ") are real text, keep them.
-        if not (stripped.startswith(("—", "«", '"', "“")) and not RE_SUBTITLE.match(stripped)):
-            return True
     return bool(RE_ROMAN.match(stripped))
 
 
@@ -102,22 +103,49 @@ def clean_extracted_text(raw: str) -> str:
 
 
 def _join_lines(content: str) -> list[str]:
-    """Glue lines that do not end a sentence into one paragraph."""
+    """Glue lines that do not end a sentence into one paragraph.
+
+    Lines in ``Nom : Dialogue`` (or ``[Nom]``) format stay separated as their
+    own paragraphs so dialogue and narration never merge together.
+    """
     sub_lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    paragraphs: list[str] = []
     sentences: list[str] = []
     buf = ""
+    buf_is_dialogue = False
+
+    def flush() -> None:
+        nonlocal buf, buf_is_dialogue
+        if buf:
+            sentences.append(buf)
+            buf = ""
+        if sentences:
+            para = re.sub(r" {2,}", " ", " ".join(sentences)).strip()
+            if para:
+                paragraphs.append(para)
+            sentences.clear()
+        buf_is_dialogue = False
+
     for line in sub_lines:
+        line_is_dlg = _is_colon_dialogue_line(line) or line.startswith("[")
         if not buf:
             buf = line
-        elif line.startswith("[") or PHRASE_END.search(buf):
+            buf_is_dialogue = line_is_dlg
+        elif line_is_dlg:
+            flush()
+            buf = line
+            buf_is_dialogue = True
+        elif buf_is_dialogue:
+            flush()
+            buf = line
+            buf_is_dialogue = False
+        elif PHRASE_END.search(buf):
             sentences.append(buf)
             buf = line
         else:
             buf = f"{buf} {line}"
-    if buf:
-        sentences.append(buf)
-    paragraph = re.sub(r" {2,}", " ", " ".join(sentences)).strip()
-    return [paragraph] if len(paragraph) > 4 else []
+    flush()
+    return paragraphs
 
 
 def light_cleanup(text: str) -> str:
@@ -131,7 +159,7 @@ def light_cleanup(text: str) -> str:
 
 def prepare_book_text(raw: str) -> str:
     """Full cleaning pipeline used when a book is opened."""
-    return light_cleanup(clean_extracted_text(raw))
+    return light_cleanup(clean_extracted_text(unicodedata.normalize("NFC", raw)))
 
 
 def sanitize_tts_text(text: str) -> str:

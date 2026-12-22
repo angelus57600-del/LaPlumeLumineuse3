@@ -113,11 +113,16 @@ class Pocket:
     def synth(self, req: dict) -> dict:
         model = self._load(req.get("language", "french"))
         prompt = req["voice"]["prompt"]
+        if not getattr(model, "has_voice_cloning", True):
+            from pathlib import Path
+            if Path(prompt).is_file():
+                raise RuntimeError("Pocket nécessite les poids de clonage autorisés par Kyutai. "
+                                   "Choisissez Qwen3-TTS Base (NVIDIA) ou installez les poids autorisés.")
         if prompt not in self.states:
             self.states[prompt] = model.get_state_for_audio_prompt(prompt)
         try:
             import torch
-            ctx = torch.inference_mode()
+            ctx = torch.no_grad()
         except Exception:
             ctx = None
         if ctx is not None:
@@ -161,8 +166,10 @@ class Kyutai:
 
     def _voice_attributes(self, prompt: str):
         if prompt not in self.attributes:
+            import os
             model = self._load()
-            voice_path = model.get_voice_path(prompt)
+            from pathlib import Path
+            voice_path = Path(prompt) if os.path.exists(prompt) else model.get_voice_path(prompt)
             self.attributes[prompt] = model.make_condition_attributes([voice_path], cfg_coef=2.0)
         return self.attributes[prompt]
 
@@ -193,7 +200,81 @@ class Kyutai:
         return {"sr": model.mimi.sample_rate}
 
 
-ADAPTERS = {"selftest": SelfTest, "pocket": Pocket, "kyutai": Kyutai}
+class QwenDesign:
+    """Qwen3-TTS 1.7B VoiceDesign — create original voices from a text description."""
+
+    MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+
+    def __init__(self) -> None:
+        self.model = None
+
+    def _load(self):
+        if self.model is None:
+            import torch
+            from qwen_tts import Qwen3TTSModel
+            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+            dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+            from huggingface_hub import snapshot_download
+            from huggingface_hub.errors import LocalEntryNotFoundError
+            from pathlib import Path
+            source = self.MODEL_ID
+            try:
+                local = Path(snapshot_download(source, local_files_only=True))
+                if all((local / f).is_file() for f in (
+                    "config.json", "model.safetensors", "speech_tokenizer/model.safetensors"
+                )):
+                    source = str(local)
+            except LocalEntryNotFoundError:
+                pass  # First installation downloads the model.
+            self.model = Qwen3TTSModel.from_pretrained(
+                source, device_map=device, dtype=dtype,
+            )
+        return self.model
+
+    def download(self, _req: dict) -> dict:
+        from huggingface_hub import snapshot_download
+        for repo in (QwenDesign.MODEL_ID, QwenClone.MODEL_ID):
+            snapshot_download(repo, allow_patterns=["*.json", "*.txt", "*.safetensors"])
+        self._load()
+        return {}
+
+    def design(self, req: dict) -> dict:
+        import torch
+        model = self._load()
+        text = req["text"]
+        instruct = req["instruct"]
+        language = req.get("language", "French")
+        with torch.inference_mode():
+            wavs, sr = model.generate_voice_design(
+                text=text, language=language, instruct=instruct,
+            )
+        write_array(req["out"], wavs[0], int(sr))
+        return {"sr": int(sr)}
+
+
+class QwenClone(QwenDesign):
+    """Clone a WAV reference locally using Qwen Base speaker embeddings."""
+    MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+
+    def synth(self, req: dict) -> dict:
+        from pathlib import Path
+        import torch
+        model = self._load()
+        path = Path(req["voice"]["prompt"])
+        key = (str(path), path.stat().st_mtime_ns)
+        with torch.inference_mode():
+            if getattr(self, "_key", None) != key:
+                self._prompt = model.create_voice_clone_prompt(
+                    ref_audio=str(path), x_vector_only_mode=True)
+                self._key = key
+            wavs, sr = model.generate_voice_clone(
+                text=req["text"], language=req.get("language", "French"),
+                voice_clone_prompt=self._prompt)
+        write_array(req["out"], wavs[0], int(sr))
+        return {"sr": int(sr)}
+
+
+ADAPTERS = {"qwen_clone": QwenClone, "selftest": SelfTest, "pocket": Pocket, "kyutai": Kyutai, "qwen_design": QwenDesign}
 
 
 def serve(engine_name: str) -> None:

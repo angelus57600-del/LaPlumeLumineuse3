@@ -1,25 +1,19 @@
-"""Character detection and dialogue attribution (tagged mode & automatic mode).
-
-Two modes chosen automatically when opening a book:
-- Tagged mode: the file contains ``#personnages`` or ``[Nom]`` tags.
-- Automatic mode: rules a -> b -> c -> d -> e, name validation, variant
-  merging ("le capitaine Personnage A" -> "Personnage A"), and gender deduction.
-"""
+"""Strict speaker attribution for books and separate support for legacy tagged documents."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 
 from .cleaning import is_skippable
 from .segmentation import (
-    DIALOGUE_STARTS, MAX_SEGMENT_CHARS, SPEECH_VERBS, Segment, detect_speaker_gender, end_pause,
-    group_sentences, is_dialogue,
+    DIALOGUE_STARTS, MAX_SEGMENT_CHARS, NARRATOR, SPEECH_VERBS, Segment, detect_speaker_gender,
+    end_pause, group_sentences, parse_colon_dialogue,
 )
 
-NARRATOR = "Narrateur"
 UNKNOWN_SPEAKER = "Inconnu"
-MIN_CHARACTER_LINES = 2
+MIN_CHARACTER_LINES = 1
 
 _TAG_LINE_RE = re.compile(r"^\s*\[([^\]|]+?)(?:\|([^\]]+))?\]\s*(.*)$")
 _HEADER_START_RE = re.compile(r"^\s*#personnages\s*$", re.IGNORECASE | re.MULTILINE)
@@ -89,7 +83,7 @@ class CharacterProfile:
     def to_dict(self) -> dict:
         return {
             "count": self.count,
-            "gender": {"homme": "M", "femme": "F"}.get(self.gender, ""),
+            "gender": {"homme": "M", "femme": "F", "enfant": "E", "ado": "A"}.get(self.gender, ""),
             "gender_label": self.gender,
             "aliases": list(self.aliases),
             "voice_description": self.voice_description,
@@ -236,7 +230,7 @@ def _parse_tagged(raw_text: str, emotion_fn) -> ParsedBookContent:
     for para, speaker, emotion in tagged_entries:
         start = display_text.find(para, cursor)
         start = cursor if start < 0 else start
-        cursor = start + len(para) + 2
+        cursor = start + len(para) + 1
         if is_skippable(para):
             continue
         if speaker == NARRATOR:
@@ -308,28 +302,37 @@ _MALE_PRONOUN_RE = re.compile(r"\b(?:il|lui-même)\b", re.IGNORECASE)
 _FEMALE_PRONOUN_RE = re.compile(r"\b(?:elle|elle-même)\b", re.IGNORECASE)
 
 
+_CHILD_BEFORE_RE = re.compile(r"\b(?:le\s+petit|la\s+petite|l['’]enfant|le\s+garçon|la\s+fillette)\s*$", re.IGNORECASE)
+
+
 def _infer_gender_from_story(name: str, aliases: list[str], paragraphs: list[tuple[str, int]]) -> str:
-    """Deduce character gender ('homme', 'femme', 'inconnu') from titles and nearby pronouns."""
-    male = female = 0
+    """Deduce character gender ('homme', 'femme', 'enfant', 'inconnu') from titles and nearby pronouns."""
+    male = female = child = 0
     variants = [name, *aliases]
     for v in variants:
         if _MALE_TITLE_RE.search(v):
             male += 2
         if _FEMALE_TITLE_RE.search(v):
             female += 2
-    name_pat = re.compile(r"\b(?:" + "|".join(re.escape(v) for v in variants) + r")\b")
+    name_pat = re.compile(r"\b(?:" + "|".join(re.escape(v) for v in variants) + r")\b", re.I)
     for para, _ in paragraphs:
         if _COLON_SPEAKER_RE.match(para):
             continue
         for m in name_pat.finditer(para):
             before = para[max(0, m.start() - 25):m.start()]
             after = para[m.end():min(len(para), m.end() + 140)]
+            if re.search(r"\b(?:jeune|ado|adolescent[e]?)\s*$", before, re.I):
+                return "ado"
+            if _CHILD_BEFORE_RE.search(before):
+                child += 3
             if _MALE_TITLE_RE.search(before):
                 male += 2
             if _FEMALE_TITLE_RE.search(before):
                 female += 2
             male += len(_MALE_PRONOUN_RE.findall(after))
             female += len(_FEMALE_PRONOUN_RE.findall(after))
+    if child >= 3:
+        return "enfant"
     if male > female:
         return "homme"
     if female > male:
@@ -367,165 +370,88 @@ def _subject_from_narration(narration: str, lowercase_words: Counter) -> str:
     return ""
 
 
-def _parse_automatic(clean_text: str, emotion_fn) -> ParsedBookContent:
-    lowercase_words = Counter(re.findall(r"\b[a-zà-ÿ][a-zà-ÿ'\-]+\b", clean_text))
+def parse_strict_characters(clean_text: str, emotion_fn) -> ParsedBookContent:
+    """Strict narration/dialogue parsing:
+
+    1. Only lines matching ``Nom : Dialogue`` are attributed to a character.
+    2. The ``Nom :`` prefix is stripped from every segment sent to TTS.
+    3. Every other paragraph (or explicit ``Narrateur :``) is attributed to ``Narrateur``.
+    """
     paragraphs: list[tuple[str, int]] = []
     cursor = 0
-    for raw_para in clean_text.split("\n\n"):
+    for raw_para in clean_text.splitlines():
         para = raw_para.strip()
         if not para:
-            cursor += 2
+            cursor += 1
             continue
         start = clean_text.find(para, cursor)
         start = cursor if start < 0 else start
-        cursor = start + len(para) + 2
+        cursor = start + len(para) + 1
         paragraphs.append((para, start))
 
-    # Build sub-units [(para_idx, piece_text, start_offset, is_dialogue, narration_ctx)]
-    units: list[tuple[int, str, int, bool, str]] = []
-    for idx, (para, start) in enumerate(paragraphs):
+    # First pass: identify strict "Nom : Dialogue" speakers (case-insensitive merging)
+    canonical_by_lower: dict[str, str] = {}
+    parsed_units: list[tuple[str, int, str, str, bool]] = []   # (spoken_text, spoken_start, speaker, raw_para, is_dialogue)
+    profiles: dict[str, CharacterProfile] = {}
+
+    for para, start in paragraphs:
         if is_skippable(para):
             continue
-        pieces = _split_mixed_paragraph(para)
-        search_from = start
-        prev_narr = ""
-        for piece, is_dlg in pieces:
-            pos = clean_text.find(piece, search_from)
-            pos = search_from if pos < 0 else pos
-            search_from = pos + len(piece)
-            units.append((idx, piece, pos, is_dlg, prev_narr if is_dlg else ""))
-            prev_narr = piece if not is_dlg else ""
-
-    # First pass: collect candidate names (rules a, b, and narration subject before inline '—')
-    raw_hits: list[tuple[int, str, str]] = []
-    base_names: set[str] = set()
-    for u_idx, (_, piece, _, is_dlg, narr_ctx) in enumerate(units):
-        if not is_dlg:
-            continue
-        raw_name, rule = _extract_raw_speaker(piece, lowercase_words)
-        if not raw_name and narr_ctx:
-            subj = _subject_from_narration(narr_ctx, lowercase_words)
-            if subj:
-                raw_name, rule = subj, "b"
-        if raw_name:
-            raw_hits.append((u_idx, raw_name, rule))
-            base = _canonical_base(raw_name)
-            if base == raw_name:
-                base_names.add(base)
-
-    alias_to_canon: dict[str, str] = {}
-    for _, raw_name, _ in raw_hits:
-        base = _canonical_base(raw_name)
-        canon = base if (base in base_names or base != raw_name) else raw_name
-        alias_to_canon[raw_name] = canon
-
-    profiles: dict[str, CharacterProfile] = {}
-    hit_by_idx = {u_idx: alias_to_canon[raw_name] for u_idx, raw_name, _ in raw_hits}
-
-    # Count explicit lines & deduce gender from surrounding text
-    for u_idx, canon in hit_by_idx.items():
-        piece = units[u_idx][1]
-        prof = profiles.setdefault(canon, CharacterProfile(name=canon))
-        prof.count += 1
-        raw_name = next(r for i, r, _ in raw_hits if i == u_idx)
-        if raw_name != canon and raw_name not in prof.aliases:
-            prof.aliases.append(raw_name)
-        g = detect_speaker_gender(piece)
-        if g == "M":
-            prof.gender = "homme"
-        elif g == "F":
-            prof.gender = "femme"
+        parsed = parse_colon_dialogue(para)
+        if parsed:
+            raw_speaker, spoken = parsed
+            spoken_start = start + len(para) - len(spoken)
+            if raw_speaker == NARRATOR:
+                parsed_units.append((spoken, spoken_start, NARRATOR, para, False))
+                continue
+            key = "".join(c for c in unicodedata.normalize("NFD", raw_speaker.casefold())
+                          if not unicodedata.combining(c))
+            canon = canonical_by_lower.get(key)
+            if canon is None:
+                canon = raw_speaker
+                canonical_by_lower[key] = canon
+            prof = profiles.setdefault(canon, CharacterProfile(name=canon))
+            prof.count += 1
+            g = detect_speaker_gender(spoken)
+            if g == "M":
+                prof.gender = "homme"
+            elif g == "F":
+                prof.gender = "femme"
+            parsed_units.append((spoken, spoken_start, canon, para, True))
+        else:
+            parsed_units.append((para, start, NARRATOR, para, False))
 
     for prof in profiles.values():
         if prof.gender == "inconnu":
             prof.gender = _infer_gender_from_story(prof.name, prof.aliases, paragraphs)
 
-    # Second pass: resolve rules c (pronoun in last 3 paragraphs), d (alternation), e (Inconnu)
+    # Second pass: build segments (speaker prefix already stripped from spoken_text)
     segments: list[Segment] = []
-    recent_by_gender: list[tuple[int, str, str]] = []   # (para_idx, canon, gender)
-    last_two_speakers: list[str] = []
-
-    for u_idx, (idx, para, start, dialogue, narr_ctx) in enumerate(units):
-        speaker = NARRATOR
-        seg_gender = ""
-
-        if dialogue:
-            if u_idx in hit_by_idx:
-                speaker = hit_by_idx[u_idx]
-                seg_gender = {"homme": "M", "femme": "F"}.get(profiles[speaker].gender, "")
-            else:
-                g = detect_speaker_gender(para) or detect_speaker_gender(narr_ctx)
-                if not g and narr_ctx:
-                    if re.match(r"^\s*Il\b", narr_ctx):
-                        g = "M"
-                    elif re.match(r"^\s*Elle\b", narr_ctx):
-                        g = "F"
-                if g:
-                    # Rule c: last named character of this gender in the 3 preceding paragraphs
-                    target_g = "homme" if g == "M" else "femme"
-                    match_c = next(
-                        (sp for p_i, sp, sp_g in reversed(recent_by_gender)
-                         if idx - p_i <= 3 and sp_g == target_g),
-                        "",
-                    )
-                    if not match_c:
-                        for p_i in range(u_idx - 1, max(-1, u_idx - 6), -1):
-                            cand = hit_by_idx.get(p_i, "")
-                            if cand and profiles[cand].gender == "inconnu":
-                                profiles[cand].gender = target_g
-                                recent_by_gender.append((units[p_i][0], cand, target_g))
-                                match_c = cand
-                                break
-                    speaker = match_c or UNKNOWN_SPEAKER
-                    seg_gender = g
-                    if match_c:
-                        profiles[match_c].count += 1
-                elif len(last_two_speakers) >= 2:
-                    # Rule d: two-person exchange without incise -> alternate
-                    speaker = last_two_speakers[-2]
-                    seg_gender = {"homme": "M", "femme": "F"}.get(profiles[speaker].gender, "")
-                    profiles[speaker].count += 1
-                else:
-                    # Rule e: Inconnu (default voice)
-                    speaker = UNKNOWN_SPEAKER
-
-            if speaker not in (NARRATOR, UNKNOWN_SPEAKER):
-                g_label = profiles[speaker].gender
-                if g_label in ("homme", "femme"):
-                    recent_by_gender.append((idx, speaker, g_label))
-                if not last_two_speakers or last_two_speakers[-1] != speaker:
-                    last_two_speakers.append(speaker)
-                    if len(last_two_speakers) > 2:
-                        last_two_speakers.pop(0)
-
-        groups = [para] if len(para) <= MAX_SEGMENT_CHARS else group_sentences(para, MAX_SEGMENT_CHARS)
-        offset = start
+    for spoken, spoken_start, speaker, _raw_para, is_dlg in parsed_units:
+        seg_gender = {"homme": "M", "femme": "F", "enfant": "E", "ado": "A"}.get(profiles[speaker].gender, "") if is_dlg and speaker in profiles else ""
+        groups = [spoken] if len(spoken) <= MAX_SEGMENT_CHARS else group_sentences(spoken, MAX_SEGMENT_CHARS)
+        offset = spoken_start
         for g_idx, group in enumerate(groups):
             pos = clean_text.find(group, offset)
             pos = offset if pos < 0 else pos
             offset = pos + len(group)
             last = g_idx == len(groups) - 1
             emo = emotion_fn(group)
-            if dialogue and speaker in profiles and emo:
+            if is_dlg and speaker in profiles and emo:
                 profiles[speaker].emotions[emo] = profiles[speaker].emotions.get(emo, 0) + 1
             segments.append(Segment(
                 group, pos, pos + len(group), end_pause(group, last),
-                speaker if dialogue else "",
-                {"type": "dialogue" if dialogue else "narration", "speaker": speaker,
-                 "gender": seg_gender, "emotion": emo},
+                speaker,
+                {"type": "dialogue" if is_dlg else "narration", "speaker": speaker,
+                 "prefix_processed": True, "gender": seg_gender, "emotion": emo},
             ))
 
-    # Keep only characters with >= MIN_CHARACTER_LINES
     valid = {name: prof.to_dict() for name, prof in profiles.items() if prof.count >= MIN_CHARACTER_LINES}
-    for seg in segments:
-        if seg.meta.get("type") == "dialogue" and seg.meta.get("speaker") not in valid:
-            seg.meta["speaker"] = UNKNOWN_SPEAKER
-            seg.speaker = ""
     return ParsedBookContent(clean_text, segments, valid, mode="auto")
 
 
 def parse_book_characters(clean_text: str, emotion_fn) -> ParsedBookContent:
     """Detect mode (tagged vs automatic) and parse characters + segments."""
-    if is_tagged_text(clean_text):
+    if _HEADER_BLOCK_RE.match(clean_text):
         return _parse_tagged(clean_text, emotion_fn)
-    return _parse_automatic(clean_text, emotion_fn)
+    return parse_strict_characters(clean_text, emotion_fn)

@@ -14,7 +14,7 @@ class ExportOptionsDialog(Dialog):
         form = QFormLayout()
         self.combo_format = QComboBox()
         self.combo_format.addItem("WAV (sans perte)", "wav")
-        self.combo_format.addItem("MP3 (plus léger, nécessite ffmpeg)", "mp3")
+        self.combo_format.addItem("MP3 (plus léger)", "mp3")
         self.combo_scope = QComboBox()
         self.combo_scope.addItem("Un seul fichier", False)
         if has_chapters:

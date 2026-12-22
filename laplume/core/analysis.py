@@ -20,24 +20,23 @@ NARRATOR = "Narrateur"
 EMOTION_KEYWORDS: dict[str, tuple[str, ...]] = {
     "colère": ("colère", "hurla", "cria", "rage", "furieux", "gronda", "rugit", "éclata", "courroux",
                "fureur", "s'emporta", "tempêta", "tonna", "vociféra", "menaça", "frappa", "brisa",
-               "claqua", "abattit", "arracha"),
+               "claqua", "abattit", "arracha", "tais-toi", "assez", "imbécile"),
     "peur": ("peur", "trembla", "frisson", "angoisse", "effray", "terreur", "terrifi", "recula",
              "hésita", "pâlit", "tressaillit", "sursauta", "se figea", "glacé", "chair de poule",
-             "souffle coupé", "pétrifi"),
+             "souffle coupé", "pétrifi", "au secours", "fuyons"),
     "tristesse": ("triste", "pleura", "sanglot", "larme", "désespoir", "chagrin", "soupira",
-                  "mélancolie", "deuil", "accablé", "solitude"),
+                  "mélancolie", "deuil", "accablé", "solitude", "hélas", "désolé"),
     "joie": ("joie", "sourit", "heureux", "rayonn", "rire", "bonheur", "jubila", "exulta",
-             "triompha", "célébra", "s'illumina", "radieux"),
+             "triompha", "célébra", "s'illumina", "radieux", "bravo", "trop bien", "génial", "super", "youpi"),
     "chuchotement": ("chuchota", "murmura", "souffla", "voix basse", "murmure", "susurra",
                      "à l'oreille", "tout bas"),
     "suspense": ("soudain", "brusquement", "tout à coup", "d'un seul coup", "dans l'obscurité",
                  "rôdait", "s'arrêta net", "retint son souffle", "le souffle coupé"),
 }
-# (speed multiplier, Edge pitch) per emotion.
-# Kept subtle on purpose: strong jumps from one passage to the next sound robotic.
+# (speed multiplier, Edge pitch) per emotion — clearly audible while staying natural.
 EMOTION_PROSODY: dict[str, tuple[float, str]] = {
-    "colère": (1.06, "+4Hz"), "peur": (0.97, "+3Hz"), "tristesse": (0.94, "-3Hz"),
-    "joie": (1.05, "+3Hz"), "chuchotement": (0.92, "-2Hz"), "suspense": (0.95, "-1Hz"),
+    "colère": (1.12, "+12Hz"), "peur": (1.06, "+10Hz"), "tristesse": (0.86, "-12Hz"),
+    "joie": (1.10, "+14Hz"), "chuchotement": (0.85, "-8Hz"), "suspense": (0.88, "-6Hz"),
 }
 
 # Words that can follow a speech verb or sit before « : » without being names.
@@ -52,7 +51,7 @@ NOT_CHARACTERS = {
     "enfin", "puis", "ensuite", "lentement", "soudain", "narrateur", "interlocuteur",
     "chapitre", "prologue", "épilogue", "monsieur", "madame", "oui", "non", "voilà",
 }
-MIN_CHARACTER_LINES = 2
+MIN_CHARACTER_LINES = 1
 
 
 def detect_emotion(text: str) -> str:
@@ -127,7 +126,7 @@ def analyze_book(clean_text: str, characters_override: dict[str, dict] | None = 
         if is_title_paragraph(para) and (RE_CHAPTER.search(para) or RE_PROLOGUE.search(para)):
             result.chapters.append(Chapter(para[:120], offset))
         speaker = detect_dialogue_speaker(para)
-        if speaker and is_plausible_character(speaker, lowercase_words):
+        if speaker:
             info = counts.setdefault(speaker, {"count": 0, "emotions": {}, "gender": ""})
             info["count"] += 1
             info["gender"] = info["gender"] or detect_speaker_gender(para)
@@ -148,17 +147,36 @@ def analyze_for_live_reading(segments: list[Segment], known_characters: set[str]
     """Per-segment analysis for the live AI reading.
 
     Each item: {"type": "dialogue"|"narration", "speaker", "gender", "emotion"}.
-    Only speakers present in *known_characters* (filtered list) are kept, so
-    junk names can never receive a voice.
+    Only speakers present in *known_characters* (filtered list) are kept;
+    everything else falls back cleanly to ``Narrateur``.
     """
+    known_lower = {name.lower(): name for name in known_characters}
     analyzed: list[dict] = []
     for seg in segments:
-        dialogue = is_dialogue(seg.text)
-        speaker = seg.speaker if seg.speaker in known_characters else ""
-        analyzed.append({
-            "type": "dialogue" if dialogue else "narration",
-            "speaker": speaker if dialogue else NARRATOR,
-            "gender": detect_speaker_gender(seg.text) if dialogue else "",
-            "emotion": detect_emotion(seg.text),
-        })
+        meta_type = seg.meta.get("type", "")
+        raw_speaker = seg.meta.get("speaker") or seg.speaker
+        if meta_type == "narration" or raw_speaker == NARRATOR:
+            analyzed.append({
+                "type": "narration",
+                "speaker": NARRATOR,
+                "gender": "",
+                "emotion": detect_emotion(seg.text),
+            })
+            continue
+        matched = known_lower.get(raw_speaker.lower(), "") if raw_speaker else ""
+        dialogue = bool(matched) or (meta_type == "dialogue") or is_dialogue(seg.text)
+        if dialogue and matched:
+            analyzed.append({
+                "type": "dialogue",
+                "speaker": matched,
+                "gender": seg.meta.get("gender") or detect_speaker_gender(seg.text),
+                "emotion": detect_emotion(seg.text),
+            })
+        else:
+            analyzed.append({
+                "type": "narration",
+                "speaker": NARRATOR,
+                "gender": "",
+                "emotion": detect_emotion(seg.text),
+            })
     return analyzed

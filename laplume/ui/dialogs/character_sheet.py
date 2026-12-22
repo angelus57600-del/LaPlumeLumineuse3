@@ -1,20 +1,23 @@
 """Fiche personnages: narrator voice + detected characters (gender, voice, test, merge, ignore)."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QDialogButtonBox, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QWidget)
 
 from laplume.core.segmentation import Segment
 from laplume.tts.catalog import VoiceCatalog
+from laplume.tts.voice_fx import CUSTOM_PRESET_LABEL, VOICE_PRESETS, VoiceTransform
 from laplume.tts.voice_test import VoiceTestWorker
+from laplume.ui.widgets.voice_fx_editor import VoiceFxEditor
 
 from .base import Dialog
 from .help_dialog import HelpDialog
 
 AUTOMATIC = ""
-GENDERS = [("homme", "M"), ("femme", "F"), ("inconnu", "")]
+NARRATOR_TARGET = "__narrator__"
+GENDERS = [("homme", "M"), ("femme", "F"), ("ado / jeune", "A"), ("enfant", "E"), ("inconnu", "")]
 
 
 class CharacterSheetDialog(Dialog):
@@ -25,13 +28,15 @@ class CharacterSheetDialog(Dialog):
                  narrator_voice: str = "", genders: dict[str, str] | None = None,
                  merges: dict[str, str] | None = None, ignored: list[str] | None = None,
                  segments: list[Segment] | None = None,
-                 custom_characters: dict[str, dict] | None = None) -> None:
+                 custom_characters: dict[str, dict] | None = None,
+                 narrator_fx: dict | None = None,
+                 character_fx: dict[str, dict] | None = None) -> None:
         super().__init__(
             parent,
             "Fiche personnages",
-            f"{book_name}\nChoisissez la voix du narrateur et de chaque personnage. "
-            "« Automatique » utilise la voix homme ou femme par défaut selon le genre.",
-            width=820,
+            f"{book_name}\nChoisissez la voix et les effets du narrateur et de chaque personnage. "
+            "« Automatique » attribue une voix distincte selon le genre.",
+            width=880,
         )
         self.catalog = catalog
         self.language = language
@@ -43,7 +48,14 @@ class CharacterSheetDialog(Dialog):
         self._ignored = set(ignored or [])
         self._custom_chars = dict(custom_characters or {})
         self._raw_chars = {**dict(characters or {}), **self._custom_chars}
+        self._narrator_fx = VoiceTransform.from_dict(narrator_fx).to_dict()
+        self._character_fx = {k: VoiceTransform.from_dict(v).to_dict() for k, v in (character_fx or {}).items()}
+        self._fx_target: str = NARRATOR_TARGET
         self._tester: VoiceTestWorker | None = None
+        self._fx_debounce = QTimer(self)
+        self._fx_debounce.setSingleShot(True)
+        self._fx_debounce.setInterval(150)
+        self._fx_debounce.timeout.connect(lambda: self._tester and self._tester.isRunning() and self._tester.notify_fx_changed())
 
         # Narrator row at top
         narr_row = QHBoxLayout()
@@ -54,29 +66,61 @@ class CharacterSheetDialog(Dialog):
         for voice in self._voices:
             self.narrator_combo.addItem(voice["name"], voice["id"])
         self.narrator_combo.setCurrentIndex(max(0, self.narrator_combo.findData(narrator_voice)))
+        self.narr_fx_combo = self._make_preset_combo(self._narrator_fx)
+        self.narr_fx_combo.currentIndexChanged.connect(lambda _: self._on_inline_preset(NARRATOR_TARGET, self.narr_fx_combo))
+        self.btn_narr_fx = QPushButton("Curseurs")
+        self.btn_narr_fx.setToolTip("Affiner la hauteur, le timbre et la vitesse du Narrateur")
+        self.btn_narr_fx.clicked.connect(lambda: self._select_fx_target(NARRATOR_TARGET))
         narr_test = QPushButton("Tester")
         narr_test.clicked.connect(lambda: self._test_voice(
             self.narrator_combo.currentData() or "",
             "Le narrateur lit le récit avec calme et clarté.",
+            voice_fx=self._narrator_fx,
         ))
         narr_row.addWidget(narr_lbl)
         narr_row.addWidget(self.narrator_combo, 1)
+        narr_row.addWidget(self.narr_fx_combo)
+        narr_row.addWidget(self.btn_narr_fx)
         narr_row.addWidget(narr_test)
         self.body.addLayout(narr_row)
 
         self._combos: dict[str, QComboBox] = {}
         self._gender_combos: dict[str, QComboBox] = {}
+        self._fx_combos: dict[str, QComboBox] = {}
         self._row_names: list[str] = []
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Personnage", "Genre", "Répliques", "Voix", "Test"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Personnage", "Genre", "Répliques", "Voix", "Effet", "Test"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.currentCellChanged.connect(self._on_row_selected)
         self.body.addWidget(self.table)
+
+        # Voice modification panel for Narrateur or the selected character
+        fx_header = QHBoxLayout()
+        self.fx_target_label = QLabel("Modification de voix : Narrateur / Narratrice")
+        self.fx_target_label.setObjectName("CardTitle")
+        self.btn_fx_test = QPushButton("Tester la voix")
+        self.btn_fx_test.clicked.connect(self._test_current_fx_target)
+        fx_header.addWidget(self.fx_target_label, 1)
+        fx_header.addWidget(self.btn_fx_test)
+        self.body.addLayout(fx_header)
+
+        self.fx_editor = VoiceFxEditor(compact=True, two_columns=True)
+        self.fx_editor.set_value(self._narrator_fx, emit=False)
+        self.fx_editor.changed.connect(self._on_fx_changed)
+        self.fx_editor.profile_applied.connect(self._on_profile_applied)
+        self.fx_editor.save_profile_requested.connect(self._on_save_profile)
+        self.fx_editor.rename_profile_requested.connect(self._on_rename_profile)
+        self.fx_editor.delete_profile_requested.connect(self._on_delete_profile)
+        cfg = getattr(parent, "config", None)
+        if cfg and hasattr(cfg, "voice_profiles"):
+            self.fx_editor.set_profiles(cfg.voice_profiles())
+        self.body.addWidget(self.fx_editor)
 
         self.empty_label = QLabel("Aucun personnage détecté automatiquement. Vous pouvez en ajouter un ci-dessous.")
         self.empty_label.setObjectName("Muted")
@@ -101,8 +145,13 @@ class CharacterSheetDialog(Dialog):
         btn_ignore.clicked.connect(self._ignore_selected)
         btn_help = QPushButton("Aide : détection & balises…")
         btn_help.clicked.connect(lambda: HelpDialog(self).exec())
+        btn_studio = QPushButton("Studio Vocal…")
+        btn_studio.setObjectName("Primary")
+        btn_studio.setToolTip("Ouvrir le Studio Vocal pour créer ou modifier une voix avec tous les effets")
+        btn_studio.clicked.connect(self._open_studio)
         actions.addWidget(btn_merge)
         actions.addWidget(btn_ignore)
+        actions.addWidget(btn_studio)
         actions.addStretch()
         actions.addWidget(btn_help)
         self.body.addLayout(actions)
@@ -127,6 +176,7 @@ class CharacterSheetDialog(Dialog):
         rows = self._effective_characters()
         self._combos.clear()
         self._gender_combos.clear()
+        self._fx_combos.clear()
         self._row_names = [name for name, _ in rows]
         self.table.setRowCount(len(rows))
         self.empty_label.setVisible(not rows)
@@ -157,9 +207,14 @@ class CharacterSheetDialog(Dialog):
             self.table.setCellWidget(row, 3, v_combo)
             self._combos[name] = v_combo
 
+            fx_combo = self._make_preset_combo(self._character_fx.get(name))
+            fx_combo.currentIndexChanged.connect(lambda _=0, n=name, c=fx_combo: self._on_inline_preset(n, c))
+            self.table.setCellWidget(row, 4, fx_combo)
+            self._fx_combos[name] = fx_combo
+
             btn_test = QPushButton("Tester")
             btn_test.clicked.connect(lambda _=False, n=name: self._test_character(n))
-            self.table.setCellWidget(row, 4, btn_test)
+            self.table.setCellWidget(row, 5, btn_test)
 
     def _save_current_widgets(self) -> None:
         for name, combo in self._combos.items():
@@ -222,6 +277,171 @@ class CharacterSheetDialog(Dialog):
                 return seg.text[:220]
         return f"Bonjour, je suis {character}."
 
+    @staticmethod
+    def _make_preset_combo(fx: dict | None) -> QComboBox:
+        combo = QComboBox()
+        for name, *_ in VOICE_PRESETS:
+            combo.addItem(name, name)
+        combo.addItem(CUSTOM_PRESET_LABEL, CUSTOM_PRESET_LABEL)
+        preset = VoiceTransform.from_dict(fx).preset_name()
+        combo.setCurrentIndex(max(0, combo.findData(preset)))
+        return combo
+
+    def _on_inline_preset(self, target: str, combo: QComboBox) -> None:
+        preset = combo.currentData()
+        if not preset or preset == CUSTOM_PRESET_LABEL:
+            return
+        tr = VoiceTransform.from_preset(preset)
+        self._fx_target = target
+        if target == NARRATOR_TARGET:
+            self._narrator_fx = tr.to_dict()
+            self.fx_target_label.setText("Modification de voix : Narrateur / Narratrice")
+        else:
+            if tr.is_neutral():
+                self._character_fx.pop(target, None)
+            else:
+                self._character_fx[target] = tr.to_dict()
+            self.fx_target_label.setText(f"Modification de voix : {target}")
+        self.fx_editor.set_value(tr, emit=False)
+        if self._tester and self._tester.isRunning():
+            self._fx_debounce.start()
+
+    def _on_row_selected(self, row: int, _col: int, _prev_row: int, _prev_col: int) -> None:
+        if 0 <= row < len(self._row_names):
+            self._select_fx_target(self._row_names[row])
+
+    def _select_fx_target(self, target: str) -> None:
+        self._fx_target = target
+        if target == NARRATOR_TARGET:
+            self.fx_target_label.setText("Modification de voix : Narrateur / Narratrice")
+            self.fx_editor.set_value(self._narrator_fx, emit=False)
+        else:
+            self.fx_target_label.setText(f"Modification de voix : {target}")
+            self.fx_editor.set_value(self._character_fx.get(target), emit=False)
+
+    def _on_fx_changed(self, fx: dict) -> None:
+        tr = VoiceTransform.from_dict(fx)
+        preset = tr.preset_name()
+        if self._fx_target == NARRATOR_TARGET:
+            self._narrator_fx = tr.to_dict()
+            self._sync_combo(self.narr_fx_combo, preset)
+        else:
+            if tr.is_neutral():
+                self._character_fx.pop(self._fx_target, None)
+            else:
+                self._character_fx[self._fx_target] = tr.to_dict()
+            combo = self._fx_combos.get(self._fx_target)
+            if combo:
+                self._sync_combo(combo, preset)
+        if self._tester and self._tester.isRunning():
+            self._fx_debounce.start()
+
+    @staticmethod
+    def _sync_combo(combo: QComboBox, preset: str) -> None:
+        idx = combo.findData(preset)
+        if idx >= 0 and combo.currentIndex() != idx:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(idx)
+            combo.blockSignals(False)
+
+    def _cfg(self):
+        return getattr(self.parent(), "config", None)
+
+    def _on_profile_applied(self, profile: dict) -> None:
+        base_vid = profile.get("base_voice_id", "")
+        if base_vid:
+            if self._fx_target == NARRATOR_TARGET:
+                idx = self.narrator_combo.findData(base_vid)
+                if idx >= 0:
+                    self.narrator_combo.setCurrentIndex(idx)
+            elif self._fx_target in self._combos:
+                combo = self._combos[self._fx_target]
+                idx = combo.findData(base_vid)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                    self._choices[self._fx_target] = base_vid
+        self._on_fx_changed(profile.get("voice_fx") or {})
+
+    def _on_save_profile(self, name: str) -> None:
+        import re
+        cfg = self._cfg()
+        if not cfg or not hasattr(cfg, "save_voice_profile"):
+            return
+        self._save_current_widgets()
+        slug = re.sub(r"[^\w\-]+", "_", name.lower()).strip("_") or "profil"
+        pid = f"PROFILE::{slug}"
+        if self._fx_target == NARRATOR_TARGET:
+            base_vid = self.narrator_combo.currentData() or cfg.get("selected_voice", "")
+        else:
+            base_vid = self._choices.get(self._fx_target, "")
+        profile = {
+            "id": pid,
+            "name": name,
+            "base_voice_id": base_vid,
+            "voice_fx": dict(self.fx_editor.value()),
+            "humanize": cfg.get("humanize", "naturel"),
+        }
+        cfg.save_voice_profile(profile)
+        self.fx_editor.set_profiles(cfg.voice_profiles(), pid)
+        if hasattr(self.parent(), "settings_panel"):
+            self.parent().settings_panel.voice_fx_editor.set_profiles(cfg.voice_profiles())
+
+    def _on_rename_profile(self, profile_id: str, new_name: str) -> None:
+        cfg = self._cfg()
+        if cfg and hasattr(cfg, "rename_voice_profile") and cfg.rename_voice_profile(profile_id, new_name):
+            self.fx_editor.set_profiles(cfg.voice_profiles(), profile_id)
+            if hasattr(self.parent(), "settings_panel"):
+                self.parent().settings_panel.voice_fx_editor.set_profiles(cfg.voice_profiles())
+
+    def _open_studio(self) -> None:
+        from .voice_studio import VoiceStudioDialog
+        cfg = self._cfg()
+        if not cfg:
+            return
+        self._save_current_widgets()
+        initial = self.narrator_combo.currentData() or cfg.get("selected_voice", "")
+        if self._fx_target != NARRATOR_TARGET and self._choices.get(self._fx_target):
+            initial = self._choices[self._fx_target]
+        dlg = VoiceStudioDialog(self, cfg, self.catalog, language=self.language, initial_voice_id=initial)
+        dlg.exec()
+        self.catalog.refresh()
+        self._voices = self.catalog.ordered(self.language)
+        cur_narr = self.narrator_combo.currentData() or ""
+        self.narrator_combo.blockSignals(True)
+        self.narrator_combo.clear()
+        self.narrator_combo.addItem("Voix principale (réglages)", AUTOMATIC)
+        for voice in self._voices:
+            self.narrator_combo.addItem(voice["name"], voice["id"])
+        self.narrator_combo.setCurrentIndex(max(0, self.narrator_combo.findData(cur_narr)))
+        self.narrator_combo.blockSignals(False)
+        self._rebuild_table()
+        if hasattr(cfg, "voice_profiles"):
+            self.fx_editor.set_profiles(cfg.voice_profiles())
+
+    def _on_delete_profile(self, profile_id: str) -> None:
+        cfg = self._cfg()
+        if cfg and hasattr(cfg, "delete_voice_profile") and cfg.delete_voice_profile(profile_id):
+            self.fx_editor.set_profiles(cfg.voice_profiles())
+            if hasattr(self.parent(), "settings_panel"):
+                self.parent().settings_panel.voice_fx_editor.set_profiles(cfg.voice_profiles())
+
+    def _test_current_fx_target(self) -> None:
+        if self._tester and self._tester.isRunning():
+            self._tester.cancel()
+            self._tester.wait(1000)
+            self.btn_fx_test.setText("Tester la voix")
+            return
+        if self._fx_target == NARRATOR_TARGET:
+            self._test_voice(
+                self.narrator_combo.currentData() or "",
+                "Le narrateur lit le récit avec calme et clarté.",
+                voice_fx=self._narrator_fx,
+                fx_provider=lambda: (self._narrator_fx, getattr(self._cfg(), "get", lambda *_: "off")("humanize", "off")),
+            )
+        else:
+            target = self._fx_target
+            self._test_character(target)
+
     def _test_character(self, character: str) -> None:
         self._save_current_widgets()
         vid = self._choices.get(character, "")
@@ -233,9 +453,14 @@ class CharacterSheetDialog(Dialog):
                 vid = cfg.get("voice_male_id", "")
             elif cfg and g == "F":
                 vid = cfg.get("voice_female_id", "")
-        self._test_voice(vid, self._sample_line(character))
+        self._test_voice(
+            vid, self._sample_line(character),
+            voice_fx=self._character_fx.get(character),
+            fx_provider=lambda c=character: (self._character_fx.get(c), getattr(self._cfg(), "get", lambda *_: "off")("humanize", "off")),
+        )
 
-    def _test_voice(self, voice_id: str, text: str) -> None:
+    def _test_voice(self, voice_id: str, text: str, voice_fx: dict | None = None,
+                    fx_provider=None) -> None:
         voice = self.catalog.get(voice_id) or self.catalog.default_voice(self.language)
         if not voice or not self.catalog.is_usable(voice):
             QMessageBox.information(self, "Tester", "Cette voix n'est pas encore installée.")
@@ -246,9 +471,17 @@ class CharacterSheetDialog(Dialog):
         cfg = getattr(self.parent(), "config", None)
         speed = int(cfg.get("speed", 100)) / 100 if cfg else 1.0
         volume = int(cfg.get("volume", 95)) / 100 if cfg else 0.95
-        worker = VoiceTestWorker(voice, speed=speed, volume=volume, text=text)
-        worker.failed.connect(lambda msg: QMessageBox.warning(self, "Test impossible", msg))
+        humanize = cfg.get("humanize", "off") if cfg else "off"
+        worker = VoiceTestWorker(
+            voice, speed=speed, volume=volume, text=text,
+            voice_fx=voice_fx, humanize=humanize,
+            loop=True, fx_provider=fx_provider,
+        )
+        worker.done.connect(lambda _msg: self.btn_fx_test.setText("Tester la voix"))
+        worker.failed.connect(lambda msg: (self.btn_fx_test.setText("Tester la voix"),
+                                           QMessageBox.warning(self, "Test impossible", msg)))
         self._tester = worker
+        self.btn_fx_test.setText("Arrêter le test")
         worker.start()
 
     def closeEvent(self, event) -> None:  # noqa: N802
@@ -277,3 +510,9 @@ class CharacterSheetDialog(Dialog):
 
     def custom_characters(self) -> dict[str, dict]:
         return dict(self._custom_chars)
+
+    def narrator_fx(self) -> dict[str, float]:
+        return dict(self._narrator_fx)
+
+    def character_fx(self) -> dict[str, dict[str, float]]:
+        return {k: dict(v) for k, v in self._character_fx.items() if not VoiceTransform.from_dict(v).is_neutral()}

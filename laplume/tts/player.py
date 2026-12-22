@@ -99,23 +99,32 @@ class AudioPlayer:
         self._stream, self._stream_sr, self._stream_dev = stream, sample_rate, dev
         return stream
 
-    def play(self, audio: np.ndarray, sample_rate: int) -> None:
-        """Play *audio* seamlessly on the persistent stream; returns at the end or on :meth:`stop`."""
+    def write_block(self, audio: np.ndarray, sample_rate: int) -> None:
+        """Write one preview block, keeping the output stream open across FX changes."""
+        stream = self._ensure_stream(sample_rate)
+        stream.write(np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1))
+
+    def play(self, audio: np.ndarray, sample_rate: int) -> float:
+        """Play *audio* seamlessly on the persistent stream; returns fraction played (0.0..1.0)."""
         if audio is None or len(audio) == 0:
-            return
+            return 1.0
         self._stop.clear()
         data = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1)
+        total = len(data)
         block = max(256, int(sample_rate * self.BLOCK_SECONDS))
         try:
             stream = self._ensure_stream(sample_rate)
-            for start in range(0, len(data), block):
+            for start in range(0, total, block):
                 if self._stop.is_set():
                     self.close()
-                    return
+                    return start / total
                 stream.write(data[start:start + block])
+            return 1.0
         except Exception as exc:
-            log.warning("Lecture audio impossible : %s", exc)
+            if not self._stop.is_set():
+                log.warning("Lecture audio impossible : %s", exc)
             self.close()
+            return 0.0 if self._stop.is_set() else 1.0
 
     def stop(self) -> None:
         """Interrupt the current clip immediately."""

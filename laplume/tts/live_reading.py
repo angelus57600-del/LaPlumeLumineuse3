@@ -37,31 +37,55 @@ def assign_voices(segments: list[Segment], analyzed: list[dict], catalog: VoiceC
     merges = character_merges or {}
     ignored = character_ignored or set()
     stats = {"narrateur_rapide": bool(narrator is not main), "voix_personnages": 0}
+    auto_assigned: dict[str, str] = {}
+    distinct_fn = getattr(catalog, "distinct_voices", None)
+    pref_engine = narrator.get("engine", "") if narrator else ""
     out: list[Segment] = []
     for seg, info in zip(segments, analyzed):
         seg_type = seg.meta.get("type") or info["type"]
         raw_sp = seg.meta.get("speaker") or info["speaker"]
         speaker = merges.get(raw_sp, raw_sp)
-        if seg_type == "narration" or speaker == NARRATOR:
+        if seg_type == "narration" or speaker == NARRATOR or not speaker:
             voice = narrator
             speaker = NARRATOR
+            seg_type = "narration"
         elif speaker in ignored or speaker == "Inconnu":
-            gender = seg.meta.get("gender") or info["gender"]
-            gender_id = male_id if gender == "M" else female_id if gender == "F" else ""
-            voice = catalog.get(gender_id) or main
+            voice = narrator
+            speaker = NARRATOR
+            seg_type = "narration"
         else:
-            chosen = catalog.get(character_voices.get(speaker, ""))
+            chosen_id = character_voices.get(speaker, "")
+            if not chosen_id:
+                low = speaker.lower()
+                chosen_id = next((v for k, v in character_voices.items() if k.lower() == low), "")
+            chosen = catalog.get(chosen_id)
             if not chosen and designs and designs.get(speaker):
                 chosen = _designed(catalog, book, speaker, designs[speaker])
             if chosen:
                 voice = chosen
                 stats["voix_personnages"] += 1
             else:
-                g_val = genders.get(speaker) or seg.meta.get("gender") or info["gender"]
-                gender_id = male_id if g_val == "M" else female_id if g_val == "F" else ""
-                voice = catalog.get(gender_id) or main
-                if voice and catalog.is_slow(voice["id"]) and voice["id"] != gender_id:
-                    voice = fast or voice           # automatic rule never picks the cloned voice
+                key = speaker.lower()
+                if key in auto_assigned:
+                    voice = catalog.get(auto_assigned[key]) or narrator
+                else:
+                    g_val = genders.get(speaker) or seg.meta.get("gender") or info["gender"]
+                    used = {v for v in (narrator["id"] if narrator else "",
+                                        *character_voices.values(), *auto_assigned.values()) if v}
+                    gender_id = male_id if g_val == "M" else female_id if g_val == "F" else ""
+                    voice = None
+                    if gender_id and gender_id not in used:
+                        voice = catalog.get(gender_id)
+                    if not voice and callable(distinct_fn):
+                        pool = distinct_fn(language, g_val, preferred_engine=pref_engine, exclude_ids=used)
+                        if pool:
+                            voice = pool[len(auto_assigned) % len(pool)] if all(v["id"] in used for v in pool) else pool[0]
+                    if not voice:
+                        voice = catalog.get(gender_id) or narrator
+                    if voice and catalog.is_slow(voice["id"]) and voice["id"] != gender_id:
+                        voice = fast or voice           # automatic rule never picks the cloned voice
+                    if voice:
+                        auto_assigned[key] = voice["id"]
         meta = {**seg.meta, "type": seg_type, "speaker": speaker or NARRATOR,
                 "emotion": seg.meta.get("emotion") or info["emotion"],
                 "voice_id": voice["id"] if voice else "",

@@ -16,7 +16,7 @@ from . import paths
 
 log = logging.getLogger(__name__)
 
-VOICE_ENGINES = ("piper",)   # engines that can hold custom voices
+VOICE_ENGINES = ("piper", "pocket", "kyutai", "edge", "qwen_clone")   # engines that can hold custom voices
 
 THEME_NAMES = ("Améthyste", "Clair", "Nuit", "Parchemin", "Fantasy", "Bleu moderne",
                "Émeraude", "Rubis", "Soleil", "Personnalisé")
@@ -27,6 +27,9 @@ DEFAULTS: dict[str, Any] = {
     "selected_voice": "",
     "voice_male_id": "",
     "voice_female_id": "",
+    "voice_fx": {"pitch_semitones": 0.0, "formant_ratio": 1.0, "speed": 1.0},
+    "voice_profiles": [],
+    "humanize": "off",
     "ui_language": "fr",
     "theme": DEFAULT_THEME,
     "custom_colors": {},
@@ -55,7 +58,7 @@ def read_json(path: Path, default: Any) -> Any:
     """Read a JSON file, returning *default* when missing or unreadable."""
     try:
         if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         log.warning("Lecture impossible de %s : %s", path, exc)
     return default
@@ -80,11 +83,6 @@ def with_defaults(data: dict) -> dict:
     merged.update(data or {})
     voices = merged.get("custom_voices") or {}
     merged["custom_voices"] = {e: list(voices.get(e, [])) for e in VOICE_ENGINES}
-    if merged.get("tts_engine") == "edge":
-        merged["tts_engine"] = "piper"
-    for key in ("selected_voice", "voice_male_id", "voice_female_id"):
-        if str(merged.get(key, "")).startswith("EDGE::"):
-            merged[key] = ""
     if merged.get("theme") not in THEME_NAMES:
         merged["theme"] = DEFAULT_THEME
     return merged
@@ -122,3 +120,41 @@ class Config:
     def custom_voices(self, engine: str) -> list[dict]:
         """Return the user's custom voices for one engine."""
         return self.data.setdefault("custom_voices", {}).setdefault(engine, [])
+
+    # ── Saved voice profiles (voice + pitch/formant/speed preset) ────────────
+    def voice_profiles(self) -> list[dict]:
+        """Return the list of user-created voice profiles."""
+        profiles = self.data.setdefault("voice_profiles", [])
+        return list(profiles) if isinstance(profiles, list) else []
+
+    def save_voice_profile(self, profile: dict) -> dict:
+        """Create or update a saved voice profile and persist it."""
+        profiles = [p for p in self.voice_profiles() if p.get("id") != profile.get("id")]
+        profiles.append(dict(profile))
+        self.data["voice_profiles"] = profiles
+        self.save()
+        return profile
+
+    def rename_voice_profile(self, profile_id: str, new_name: str) -> bool:
+        """Rename an existing saved voice profile."""
+        new_name = (new_name or "").strip()
+        if not new_name:
+            return False
+        profiles = self.voice_profiles()
+        for prof in profiles:
+            if prof.get("id") == profile_id:
+                prof["name"] = new_name
+                self.data["voice_profiles"] = profiles
+                self.save()
+                return True
+        return False
+
+    def delete_voice_profile(self, profile_id: str) -> bool:
+        """Delete a saved voice profile by id."""
+        before = self.voice_profiles()
+        after = [p for p in before if p.get("id") != profile_id]
+        if len(after) == len(before):
+            return False
+        self.data["voice_profiles"] = after
+        self.save()
+        return True

@@ -80,7 +80,7 @@ def read_pdf(path: str) -> str:
 def read_docx(path: str) -> str:
     """Word document through python-docx."""
     docx = require("docx", "python-docx", "Le support DOCX")
-    return "\n".join(p.text for p in docx.Document(path).paragraphs)
+    return "\n\n".join(p.text for p in docx.Document(path).paragraphs if p.text.strip())
 
 
 def read_epub(path: str) -> str:
@@ -89,16 +89,39 @@ def read_epub(path: str) -> str:
     epub = require("ebooklib.epub", "EbookLib", "Le support EPUB")
     bs4 = require("bs4", "beautifulsoup4", "Le support EPUB")
     book = epub.read_epub(path)
-    parts = [bs4.BeautifulSoup(item.get_content(), "html.parser").get_text("\n")
-             for item in book.get_items_of_type(ebooklib.ITEM_DOCUMENT)]
+    parts = []
+    for item_id, linear in book.spine:
+        item = book.get_item_with_id(item_id)
+        if linear == "no" or item is None or item.get_type() != ebooklib.ITEM_DOCUMENT:
+            continue
+        soup = bs4.BeautifulSoup(item.get_content(), "html.parser")
+        body = soup.body or soup
+        for tag in body.find_all(["br", "p", "div", "li", "h1", "h2", "h3"]):
+            tag.insert_after("\n")
+        parts.append(body.get_text())
     return "\n\n".join(parts)
 
 
 def read_odt(path: str) -> str:
-    """OpenDocument text through odfpy."""
+    """OpenDocument text through odfpy, preserving paragraph and heading breaks."""
     teletype = require("odf.teletype", "odfpy", "Le support ODT")
     opendocument = require("odf.opendocument", "odfpy", "Le support ODT")
-    return teletype.extractText(opendocument.load(path).text)
+    doc = opendocument.load(path)
+    blocks: list[str] = []
+
+    def walk(node) -> None:
+        qname = getattr(node, "qname", None)
+        tag = qname[1] if isinstance(qname, tuple) and len(qname) > 1 else None
+        if tag in ("p", "h"):
+            content = teletype.extractText(node).strip()
+            if content:
+                blocks.append(content)
+            return
+        for child in getattr(node, "childNodes", ()):
+            walk(child)
+
+    walk(doc.text)
+    return "\n\n".join(blocks)
 
 
 def read_html(path: str) -> str:

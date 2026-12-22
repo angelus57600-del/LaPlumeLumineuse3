@@ -82,6 +82,10 @@ class ReadingController(QObject):
             character_genders=meta.get("character_genders", {}),
             character_merges=meta.get("character_merges", {}),
             character_ignored=set(meta.get("character_ignored", [])),
+            language=self.config.get("ui_language", "fr"),
+            narrator_fx=meta.get("narrator_fx") or self.config.get("voice_fx", {}),
+            character_fx=meta.get("character_fx", {}),
+            humanize=self.config.get("humanize", "off"),
         )
 
     def settings_changed(self, immediate: bool = False) -> None:

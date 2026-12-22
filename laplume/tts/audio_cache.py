@@ -22,6 +22,7 @@ from laplume.storage import paths
 
 from .base import EngineError, get_engine
 from .resolver import ReadingParams, VoiceResolver
+from .voice_fx import VoiceTransform, postprocess_audio
 
 log = logging.getLogger(__name__)
 
@@ -31,8 +32,10 @@ PREGENERATE_COUNT = 30           # segments pre-generated ahead when idle
 _HEADER = struct.Struct("<4sI")  # magic 'LPL1' + sample_rate
 
 
-def cache_key(voice_id: str, text: str, speed: float, pitch: str, emotion: str) -> tuple:
+def cache_key(voice_id: str, text: str, speed: float, pitch: str, emotion: str, fx_tag: str = "") -> tuple:
     """Stable lookup key for one synthesized segment (independent of volume)."""
+    if fx_tag:
+        return (voice_id, text, round(speed, 2), pitch or "+0Hz", emotion or "", fx_tag)
     return (voice_id, text, round(speed, 2), pitch or "+0Hz", emotion or "")
 
 
@@ -199,7 +202,8 @@ class BookPreloader(QThread):
             if not voice or not engine or not engine.available():
                 return
             req = self.resolver.request_for(seg, self.params)
-            key = cache_key(voice["id"], req.text, req.speed, req.pitch, req.emotion)
+            fx_tag = VoiceTransform.from_dict(req.voice_fx).cache_tag(req.humanize)
+            key = cache_key(voice["id"], req.text, req.speed, req.pitch, req.emotion, fx_tag)
             if CACHE.has(key):
                 ready += 1
                 self.progress.emit(ready, total)
@@ -210,6 +214,8 @@ class BookPreloader(QThread):
             req.stop = self._stop
             try:
                 audio, sr = engine.synthesize(voice, req)
+                if len(audio) > 0:
+                    audio, sr = postprocess_audio(audio, sr, req.voice_fx, req.humanize, req.text)
                 if len(audio) > 0:          # always save completed audio, even if Play just started
                     CACHE.put(key, audio, sr)
                     ready += 1

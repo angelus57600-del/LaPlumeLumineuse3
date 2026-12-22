@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .analysis import BookAnalysis, analyze_book, detect_emotion
-from .characters import parse_book_characters
+from .characters import parse_strict_characters
 from .cleaning import prepare_book_text
 from .extraction import read_file
 from .segmentation import Segment
@@ -35,6 +35,6 @@ class LoadedBook:
 def load_book(path: str) -> LoadedBook:
     """Read and prepare a book. Raises on unreadable files."""
     prepared = prepare_book_text(read_file(path))
-    parsed = parse_book_characters(prepared, detect_emotion)
+    parsed = parse_strict_characters(prepared, detect_emotion)
     analysis = analyze_book(parsed.display_text, characters_override=parsed.characters)
     return LoadedBook(path, parsed.display_text, parsed.segments, analysis, mode=parsed.mode)

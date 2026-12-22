@@ -20,6 +20,7 @@ from .audio_cache import CACHE, cache_key
 from .base import EngineError, add_pause, finish_audio, get_engine
 from .player import AudioPlayer
 from .resolver import ReadingParams, VoiceResolver
+from .voice_fx import VoiceTransform, postprocess_audio
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +100,8 @@ class ReadingWorker(QThread):
             return index, None, 0, "Aucune voix disponible : choisissez une voix dans les réglages."
         request = self.resolver.request_for(seg, self.params)
         request.stop = self._stop
-        key = cache_key(voice["id"], request.text, request.speed, request.pitch, request.emotion)
+        fx_tag = VoiceTransform.from_dict(request.voice_fx).cache_tag(request.humanize)
+        key = cache_key(voice["id"], request.text, request.speed, request.pitch, request.emotion, fx_tag)
         cached = CACHE.get(key)
         if cached is None:
             wait_event = CACHE.begin_inflight(key)
@@ -127,6 +129,8 @@ class ReadingWorker(QThread):
             synth_req.volume = 1.0
             synth_req.stop = self._stop
             audio, sr = self._synthesize_online_safe(engine, voice, synth_req)
+            if len(audio) > 0:
+                audio, sr = postprocess_audio(audio, sr, synth_req.voice_fx, synth_req.humanize, synth_req.text)
             if len(audio) > 0:
                 CACHE.put(key, audio, sr)
             audio = finish_audio(audio, self.params.volume)

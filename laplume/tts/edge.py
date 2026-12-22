@@ -15,16 +15,32 @@ PREFIX = "EDGE::"
 # language → [(display name, Edge voice, gender)]
 EDGE_VOICES: dict[str, list[tuple[str, str, str]]] = {
     "fr": [
-        ("Vivienne — féminine (naturelle)", "fr-FR-VivienneMultilingualNeural", "femme"),
-        ("Rémy — masculin (naturel)", "fr-FR-RemyMultilingualNeural", "homme"),
+        # Voix HD nouvelle génération (Multilingues — les plus naturelles et humaines)
+        ("Vivienne — féminine HD (très naturelle)", "fr-FR-VivienneMultilingualNeural", "femme"),
+        ("Rémy — masculin HD (très naturel)", "fr-FR-RemyMultilingualNeural", "homme"),
+        ("Ava — ado / jeune femme HD (très naturelle)", "en-US-AvaMultilingualNeural", "ado"),
+        ("Emma — ado / jeune femme HD (pétillante)", "en-US-EmmaMultilingualNeural", "ado"),
+        ("Florian — ado / jeune homme HD (naturel)", "de-DE-FlorianMultilingualNeural", "ado"),
+        ("Thalita — jeune femme HD (dynamique)", "pt-BR-ThalitaMultilingualNeural", "femme"),
+        ("Seraphina — féminine HD (posée, douce)", "de-DE-SeraphinaMultilingualNeural", "femme"),
+        ("Brian — masculin HD (chaleureux, narration)", "en-US-BrianMultilingualNeural", "homme"),
+        ("Giuseppe — masculin HD (expressif)", "it-IT-GiuseppeMultilingualNeural", "homme"),
+        ("William — masculin HD (calme, naturel)", "en-AU-WilliamMultilingualNeural", "homme"),
+        # Enfant native française
+        ("Éloïse — enfant (native française)", "fr-FR-EloiseNeural", "enfant"),
+        # Voix françaises natives (France, Belgique, Suisse, Québec)
         ("Denise — féminine (douce)", "fr-FR-DeniseNeural", "femme"),
         ("Henri — masculin (narration posée)", "fr-FR-HenriNeural", "homme"),
-        ("Éloïse — féminine (expressive)", "fr-FR-EloiseNeural", "femme"),
-        ("Charline — féminine (chaleureuse)", "fr-BE-CharlineNeural", "femme"),
-        ("Gérard — masculin (posé)", "fr-BE-GerardNeural", "homme"),
-        ("Ariane — féminine (claire)", "fr-CH-ArianeNeural", "femme"),
+        ("Yvette — féminine (chaleureuse)", "fr-FR-YvetteNeural", "femme"),
+        ("Yves — masculin (clair)", "fr-FR-YvesNeural", "homme"),
+        ("Charline — féminine (belge, chaleureuse)", "fr-BE-CharlineNeural", "femme"),
+        ("Gérard — masculin (belge, posé)", "fr-BE-GerardNeural", "homme"),
+        ("Ariane — féminine (suisse, claire)", "fr-CH-ArianeNeural", "femme"),
+        ("Fabrice — masculin (suisse, posé)", "fr-CH-FabriceNeural", "homme"),
         ("Sylvie — féminine (québécoise)", "fr-CA-SylvieNeural", "femme"),
         ("Jean — masculin (québécois)", "fr-CA-JeanNeural", "homme"),
+        ("Antoine — jeune homme (québécois)", "fr-CA-AntoineNeural", "homme"),
+        ("Thierry — masculin (québécois)", "fr-CA-ThierryNeural", "homme"),
     ],
     "en-US": [("Jenny — féminine", "en-US-JennyNeural", "femme"), ("Aria — féminine", "en-US-AriaNeural", "femme"),
               ("Guy — masculin", "en-US-GuyNeural", "homme"), ("Davis — masculin", "en-US-DavisNeural", "homme")],
@@ -69,6 +85,7 @@ class EdgeEngine(Engine):
         tmp = temp_audio_path(".mp3")
         # MultilingualNeural voices sound robotic when mechanically pitch-shifted:
         # keep their native prosody intact and let rate/pauses carry the expression.
+        # MultilingualNeural voices keep their ultra-human native prosody best at +0Hz
         vid = voice["voice_id"]
         pitch = "+0Hz" if "Multilingual" in vid else (request.pitch or "+0Hz")
         try:

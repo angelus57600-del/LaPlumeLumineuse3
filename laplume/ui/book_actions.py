@@ -80,6 +80,8 @@ class BookActions:
             ignored=meta.get("character_ignored", []),
             segments=book.segments,
             custom_characters=meta.get("custom_characters", {}),
+            narrator_fx=meta.get("narrator_fx", {}),
+            character_fx=meta.get("character_fx", {}),
         )
         if dialog.exec():
             meta["narrator_voice"] = dialog.narrator_voice()
@@ -88,6 +90,8 @@ class BookActions:
             meta["character_merges"] = dialog.merges()
             meta["character_ignored"] = dialog.ignored()
             meta["custom_characters"] = dialog.custom_characters()
+            meta["narrator_fx"] = dialog.narrator_fx()
+            meta["character_fx"] = dialog.character_fx()
             self.window.config.save()
             self.window.reading.settings_changed()
 

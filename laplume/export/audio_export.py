@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 import wave
+from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from laplume.core.analysis import Chapter
 from laplume.core.segmentation import CLONED_VOICE_SEGMENT_CHARS, Segment, split_segments
 from laplume.tts.base import EngineError, get_engine
 from laplume.tts.resolver import ReadingParams, VoiceResolver
+from laplume.tts.voice_fx import postprocess_audio
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +98,7 @@ class AudioExportWorker(QThread):
         written: list[Path] = []
         try:
             for job in jobs:
-                wav_path = job.path.with_suffix(".wav")
+                wav_path = job.path.with_name(f".{uuid4().hex}.wav")
                 srt: list[str] = []
                 clock = 0.0
                 writer = None
@@ -133,9 +135,7 @@ class AudioExportWorker(QThread):
                 if srt:
                     final.with_suffix(".srt").write_text("\n".join(srt), encoding="utf-8")
         except InterruptedError:
-            for path in written + [j.path.with_suffix(".wav") for j in jobs]:
-                if path.exists() and path not in written:
-                    path.unlink(missing_ok=True)
+            wav_path.unlink(missing_ok=True)
             self.status.emit("Export annulé.")
             return
         except EngineError as exc:
@@ -154,20 +154,40 @@ class AudioExportWorker(QThread):
             raise EngineError("Aucune voix disponible pour l'export.")
         request = self.resolver.request_for(seg, self.params)
         request.stop = self._stop
-        return engine.synthesize(voice, request)
+        audio, sr = engine.synthesize(voice, request)
+        if len(audio) > 0:
+            audio, sr = postprocess_audio(audio, sr, request.voice_fx, request.humanize, request.text)
+        return audio, sr
 
     def _finalize(self, wav_path: Path, target: Path) -> Path:
-        """Convert to MP3 when asked (needs pydub + ffmpeg); keep WAV otherwise."""
-        if self.output_format != "mp3":
-            return wav_path
-        try:
-            from pydub import AudioSegment
-            AudioSegment.from_wav(str(wav_path)).export(str(target.with_suffix(".mp3")), format="mp3")
-            wav_path.unlink(missing_ok=True)
-            return target.with_suffix(".mp3")
-        except Exception as exc:
-            self.status.emit(f"MP3 impossible (ffmpeg absent ?) : fichier gardé en WAV. {exc}")
-            return wav_path
+        """Stream to MP3 without loading a whole book into RAM or requiring ffmpeg."""
+        if self.output_format == "mp3":
+            import soundfile as sf
+            temp = wav_path.with_suffix(".mp3")
+            try:
+                with sf.SoundFile(wav_path) as source, sf.SoundFile(
+                    temp, "w", samplerate=source.samplerate, channels=source.channels,
+                    format="MP3", subtype="MPEG_LAYER_III",
+                ) as output:
+                    for block in source.blocks(blocksize=65536, dtype="float32"):
+                        if self._stop.is_set():
+                            raise InterruptedError
+                        output.write(block)
+                result = target.with_suffix(".mp3")
+                temp.replace(result)
+                wav_path.unlink(missing_ok=True)
+                return result
+            except InterruptedError:
+                raise
+            except Exception as exc:
+                self.status.emit(f"Conversion MP3 impossible. Le WAV est conservé. {exc}")
+            finally:
+                temp.unlink(missing_ok=True)
+        result = target.with_suffix(".wav")
+        if result.exists() and self.output_format == "mp3":
+            result = wav_path.with_name(f"{target.stem}-{uuid4().hex[:8]}.wav")
+        wav_path.replace(result)
+        return result
 
 
 def _resample(audio: np.ndarray, sr_from: int, sr_to: int) -> np.ndarray:

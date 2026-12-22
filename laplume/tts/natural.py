@@ -1,10 +1,21 @@
 """Natural local voices: Pocket TTS (CPU) and Kyutai TTS (GPU)."""
 from __future__ import annotations
 
+from laplume.storage import paths
+
 from .base import EngineError, SynthRequest, register
 from .isolated import IsolatedEngine
 
 KYUTAI_VOICES = "unmute-prod-website"
+
+
+def preferred_clone_index() -> int:
+    """Prefer the installed GPU engine when Pocket only has standard voices."""
+    from .isolated import env_ready, has_nvidia_gpu
+    weights = paths.HF_CACHE_DIR / "models--kyutai--pocket-tts"
+    if any(weights.glob("snapshots/*/languages/french/model.safetensors")):
+        return 0
+    return int(env_ready("qwen") and has_nvidia_gpu())
 
 
 class PocketEngine(IsolatedEngine):
@@ -12,8 +23,7 @@ class PocketEngine(IsolatedEngine):
 
     The 6-layer « french » model is used rather than « french_24l »: Kyutai's
     own figures give it a lower error rate and better quality, and it is faster.
-    Voice cloning needs Kyutai's gated weights (Hugging Face account), so only
-    the built-in French voice is offered.
+    Voice cloning needs the separate authorized weights from Kyutai.
     """
 
     name = "pocket"
@@ -41,9 +51,11 @@ class PocketEngine(IsolatedEngine):
         ]
 
     def payload(self, voice: dict, request: SynthRequest) -> dict:
-        if not voice.get("prompt"):
+        prompt = voice.get("prompt") or voice.get("speaker_wav") or ""
+        if not prompt:
             raise EngineError("Voix Pocket TTS sans référence.")
-        return {"voice": voice, "language": self.language}
+        resolved = paths.from_portable(prompt) if voice.get("is_custom") or voice.get("speaker_wav") else prompt
+        return {"voice": {**voice, "prompt": resolved}, "language": self.language}
 
 
 class KyutaiEngine(IsolatedEngine):
@@ -64,6 +76,29 @@ class KyutaiEngine(IsolatedEngine):
              "gender": "femme", "prompt": f"{KYUTAI_VOICES}/developpeuse-3.wav"},
         ]
 
+    def payload(self, voice: dict, request: SynthRequest) -> dict:
+        prompt = voice.get("prompt") or voice.get("speaker_wav") or ""
+        if not prompt:
+            raise EngineError("Voix Kyutai TTS sans référence.")
+        resolved = paths.from_portable(prompt) if voice.get("is_custom") or voice.get("speaker_wav") else prompt
+        return {"voice": {**voice, "prompt": resolved}, "language": self.language}
 
+
+class QwenCloneEngine(IsolatedEngine):
+    name = "qwen_clone"
+    label = "Qwen3-TTS Base (clonage NVIDIA)"
+    env = "qwen"
+    heavy = True
+    slow = True
+    max_chars = 260
+
+    def payload(self, voice: dict, request: SynthRequest) -> dict:
+        reference = voice.get("speaker_wav") or voice.get("prompt")
+        if not reference:
+            raise EngineError("Enregistrement de référence manquant.")
+        return {"voice": {"prompt": paths.from_portable(reference)}, "language": "French"}
+
+
+QWEN_CLONE = register(QwenCloneEngine())
 POCKET = register(PocketEngine())
 KYUTAI = register(KyutaiEngine())

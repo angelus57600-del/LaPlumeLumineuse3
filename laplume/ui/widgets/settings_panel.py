@@ -3,13 +3,17 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from laplume.tts.base import all_engines
 from laplume.tts.catalog import LANGUAGES
 from laplume.tts.player import output_devices
+from laplume.tts.voice_fx import HUMANIZE_LEVELS
 from laplume.ui import theme
+
+from .voice_fx_editor import VoiceFxEditor
 
 AUTOMATIC = ""
 
@@ -54,6 +58,15 @@ def _hint(text: str) -> QLabel:
     return label
 
 
+def _combo() -> QComboBox:
+    """Responsive QComboBox that never forces horizontal overflow inside the sidebar."""
+    cb = QComboBox()
+    cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    cb.setMinimumContentsLength(10)
+    cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    return cb
+
+
 class SettingsPanel(QWidget):
     """All settings; emits one signal per change."""
 
@@ -61,9 +74,16 @@ class SettingsPanel(QWidget):
     language_changed = Signal(str)
     male_voice_changed = Signal(str)
     female_voice_changed = Signal(str)
+    voice_fx_changed = Signal(dict)
+    humanize_changed = Signal(str)
+    profile_applied = Signal(dict)
+    save_profile_requested = Signal(str)
+    rename_profile_requested = Signal(str, str)
+    delete_profile_requested = Signal(str)
     test_voice_requested = Signal()
     cancel_test_requested = Signal()
     manage_voices_requested = Signal()
+    voice_studio_requested = Signal()
     emotion_toggled = Signal(bool)
     cinematic_toggled = Signal(bool)
     live_reading_requested = Signal()
@@ -77,7 +97,7 @@ class SettingsPanel(QWidget):
     models_dir_changed = Signal(str)
     engines_dir_changed = Signal(str)
 
-    WIDTH = 320
+    WIDTH = 400
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -89,46 +109,68 @@ class SettingsPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
         inner.setObjectName("TabInner")
+        inner.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         column = QVBoxLayout(inner)
-        column.setContentsMargins(0, 0, theme.SPACE["xs"], 0)
+        column.setContentsMargins(0, 0, theme.SPACE["s"], 0)
         column.setSpacing(theme.SPACE["m"])
         for card in (self._voice_tab(), self._reading_tab(), self._appearance_tab()):
+            card.setMinimumWidth(0)
             column.addWidget(card)
         column.addStretch()
         area = QScrollArea()
         area.setWidget(inner)
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         layout.addWidget(area)
 
     # ── Tabs ─────────────────────────────────────────────────────────────────
     def _voice_tab(self) -> QFrame:
-        self.combo_language = QComboBox()
+        self.combo_language = _combo()
         for name, code in LANGUAGES:
             self.combo_language.addItem(name, code)
         self.combo_language.currentIndexChanged.connect(
             lambda _: self.language_changed.emit(self.combo_language.currentData()))
-        self.combo_engine = QComboBox()
+        self.combo_engine = _combo()
         self.combo_engine.currentIndexChanged.connect(lambda _: self._fill_voice_combo())
-        self.combo_voice = QComboBox()
+        self.combo_voice = _combo()
         self.combo_voice.currentIndexChanged.connect(self._on_voice)
         self.btn_test = QPushButton("Tester la voix")
         self.btn_test.clicked.connect(self._on_test)
-        self.combo_male, self.combo_female = QComboBox(), QComboBox()
+        self.voice_fx_editor = VoiceFxEditor(compact=True)
+        self.voice_fx_editor.changed.connect(self.voice_fx_changed.emit)
+        self.voice_fx_editor.profile_applied.connect(self.profile_applied.emit)
+        self.voice_fx_editor.save_profile_requested.connect(self.save_profile_requested.emit)
+        self.voice_fx_editor.rename_profile_requested.connect(self.rename_profile_requested.emit)
+        self.voice_fx_editor.delete_profile_requested.connect(self.delete_profile_requested.emit)
+        self.combo_humanize = _combo()
+        for label, code in HUMANIZE_LEVELS:
+            self.combo_humanize.addItem(label, code)
+        self.combo_humanize.currentIndexChanged.connect(
+            lambda _: self.humanize_changed.emit(self.combo_humanize.currentData() or "off"))
+        self.combo_male, self.combo_female = _combo(), _combo()
         self.combo_male.currentIndexChanged.connect(
             lambda _: self.male_voice_changed.emit(self.combo_male.currentData() or ""))
         self.combo_female.currentIndexChanged.connect(
             lambda _: self.female_voice_changed.emit(self.combo_female.currentData() or ""))
         manage = QPushButton("Gérer les voix…")
         manage.clicked.connect(self.manage_voices_requested.emit)
+        btn_studio = QPushButton("Studio Vocal…")
+        btn_studio.setObjectName("Primary")
+        btn_studio.setToolTip("Ouvrir le Studio complet de création et modification de voix")
+        btn_studio.clicked.connect(self.voice_studio_requested.emit)
         self.status = _hint("")
         self.status.hide()
         return _Card("Voix", "audio-lines", [_section("Langue"), self.combo_language, _section("Moteur"), self.combo_engine,
-                     _section("Voix principale"), self.combo_voice, self.btn_test, self.status,
+                     _section("Voix principale"), self.combo_voice,
+                     _section("Humaniser les voix"), self.combo_humanize,
+                     _hint("Micro-variations et respirations douces sur les longues phrases."),
+                     _section("Modification de voix"), self.voice_fx_editor,
+                     self.btn_test, self.status,
                      _section("Voix des répliques"), QLabel("Voix homme"), self.combo_male,
                      QLabel("Voix femme"), self.combo_female,
                      _hint("Détectées automatiquement dans le texte (« dit-il », « dit-elle »)."),
-                     _section("Mes voix"), manage])
+                     _section("Mes voix"), btn_studio, manage])
 
     def _reading_tab(self) -> QFrame:
         self.chk_emotion = QCheckBox("Intonations émotionnelles")
@@ -138,7 +180,7 @@ class SettingsPanel(QWidget):
         self.btn_live = QPushButton("Lecture vivante IA")
         self.btn_live.setObjectName("Primary")
         self.btn_live.clicked.connect(self.live_reading_requested.emit)
-        self.combo_output = QComboBox()
+        self.combo_output = _combo()
         self.combo_output.addItem("Sortie par défaut de Windows", "")
         for name in output_devices():
             self.combo_output.addItem(name, name)
@@ -155,32 +197,34 @@ class SettingsPanel(QWidget):
                      self.btn_live])
 
     def _appearance_tab(self) -> QFrame:
-        self.combo_theme = QComboBox()
+        self.combo_theme = _combo()
         mgr = theme.manager()
         for name in mgr.names:
             bg, accent = mgr.theme_colors(name)
             self.combo_theme.addItem(theme.swatch_icon(bg, accent), name)
         self.combo_theme.currentTextChanged.connect(self.theme_changed)
         colors = QWidget()
-        row = QHBoxLayout(colors)
-        row.setContentsMargins(0, 0, 0, 0)
+        grid_colors = QGridLayout(colors)
+        grid_colors.setContentsMargins(0, 0, 0, 0)
+        grid_colors.setSpacing(6)
         self.color_buttons: dict[str, QPushButton] = {}
-        for key, label in theme.CUSTOMIZABLE.items():
+        for idx, (key, label) in enumerate(theme.CUSTOMIZABLE.items()):
             btn = QPushButton(label)
             btn.setToolTip(f"Couleur personnalisée : {label.lower()}")
             btn.clicked.connect(lambda _=False, k=key: self._pick_color(k))
             self.color_buttons[key] = btn
-            row.addWidget(btn)
+            grid_colors.addWidget(btn, idx // 2, idx % 2)
         self.spin_font = QSpinBox()
         self.spin_font.setRange(12, 40)
         self.spin_font.setSuffix(" px")
         self.spin_font.valueChanged.connect(self.font_size_changed)
-        self.chk_dyslexia = QCheckBox("Mode dyslexie (police OpenDyslexic)")
+        self.chk_dyslexia = QCheckBox("Mode dyslexie")
+        self.chk_dyslexia.setToolTip("Utilise la police OpenDyslexic pour faciliter la lecture")
         self.chk_dyslexia.toggled.connect(self.dyslexia_toggled)
         reset = QPushButton("Paramètres d'origine")
         reset.setToolTip("Vitesse ×1, volume 95 %, texte 18 px, mode dyslexie désactivé")
         reset.clicked.connect(self.reset_requested.emit)
-        btn_update = QPushButton("Vérifier les mises à jour…")
+        btn_update = QPushButton("Mises à jour…")
         btn_update.setToolTip("Télécharger et installer une nouvelle version depuis GitHub")
         btn_update.clicked.connect(self.update_requested.emit)
         models_row, self.lbl_models_dir = self._folder_row(
@@ -191,12 +235,15 @@ class SettingsPanel(QWidget):
             "Dossier des moteurs IA", "Moteurs Pocket TTS & Kyutai",
             lambda path: self.engines_dir_changed.emit(path),
         )
+        lbl_engines = QLabel("Moteurs IA (Pocket / Kyutai)")
+        lbl_engines.setWordWrap(True)
         return _Card("Apparence", "palette", [_section("Thème"), self.combo_theme, _section("Couleurs personnalisées"), colors,
                      _hint("Choisir une couleur active le thème « Personnalisé »."),
                      _section("Texte"), QLabel("Taille du texte"), self.spin_font, self.chk_dyslexia,
+                     _hint("Police OpenDyslexic."),
                      _section("Dossiers des modèles"),
                      QLabel("Modèles de voix"), models_row, self.lbl_models_dir,
-                     QLabel("Moteurs IA (Pocket / Kyutai)"), engines_row, self.lbl_engines_dir,
+                     lbl_engines, engines_row, self.lbl_engines_dir,
                      _section("Maintenance"), reset, btn_update])
 
     def _folder_row(self, dialog_title: str, tooltip: str, on_change) -> tuple[QWidget, QLabel]:
@@ -255,6 +302,12 @@ class SettingsPanel(QWidget):
         self._paint_color_buttons()
         self.lbl_models_dir.setText(cfg.get("models_dir") or "Par défaut (dossier du logiciel)")
         self.lbl_engines_dir.setText(cfg.get("engines_dir") or "Par défaut (dossier du logiciel)")
+        self.voice_fx_editor.set_value(cfg.get("voice_fx"), emit=False)
+        self.voice_fx_editor.set_profiles(cfg.voice_profiles())
+        self.combo_humanize.blockSignals(True)
+        h_idx = self.combo_humanize.findData(cfg.get("humanize", "off"))
+        self.combo_humanize.setCurrentIndex(max(0, h_idx))
+        self.combo_humanize.blockSignals(False)
 
     def set_voices(self, voices: list[dict], selected: str, male: str, female: str) -> None:
         """Fill engine, voice and gender menus."""
@@ -310,9 +363,9 @@ class SettingsPanel(QWidget):
             self.test_voice_requested.emit()
 
     def set_testing(self, testing: bool, message: str = "") -> None:
-        """Toggle the test button between « Tester » and « Annuler le test »."""
+        """Toggle the test button between « Tester la voix » and « Arrêter le test »."""
         self._testing = testing
-        self.btn_test.setText("Annuler le test" if testing else "Tester la voix")
+        self.btn_test.setText("Arrêter le test" if testing else "Tester la voix")
         self.status.setText(message)
         self.status.setVisible(bool(message))
 
