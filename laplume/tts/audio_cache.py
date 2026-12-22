@@ -20,7 +20,7 @@ from PySide6.QtCore import QThread, Signal
 from laplume.core.segmentation import Segment
 from laplume.storage import paths
 
-from .base import EngineError, SynthRequest, get_engine
+from .base import EngineError, SynthRequest, get_engine, recording_request
 from .resolver import ReadingParams, VoiceResolver
 
 log = logging.getLogger(__name__)
@@ -200,6 +200,12 @@ class BookPreloader(QThread):
         self.params = params
         self.limit = limit
         self._stop = threading.Event()
+        self._discard = threading.Event()
+
+    def discard(self) -> None:
+        """Stop, and abandon the recording in progress: another voice was chosen."""
+        self._discard.set()
+        self._stop.set()
 
     def stop(self) -> None:
         """Ask the preloader to stop after the current segment."""
@@ -210,6 +216,7 @@ class BookPreloader(QThread):
         total = max(0, end - self.start_index)
         if total == 0:
             return
+        self._record_together(end)
         ready = 0
         for idx in range(self.start_index, end):
             if self._stop.is_set():
@@ -219,7 +226,7 @@ class BookPreloader(QThread):
             engine = get_engine(voice.get("engine", "")) if voice else None
             if not voice or not engine or not engine.available():
                 return
-            req = self.resolver.request_for(seg, self.params)
+            req = recording_request(engine, self.resolver.request_for(seg, self.params))
             key = segment_key(voice, req)
             if CACHE.has(key):
                 ready += 1
@@ -227,7 +234,6 @@ class BookPreloader(QThread):
                 continue
             if CACHE.begin_inflight(key) is not None:
                 continue
-            req.volume = 1.0
             req.stop = self._stop
             try:
                 audio, sr = engine.synthesize(voice, req)
@@ -246,3 +252,32 @@ class BookPreloader(QThread):
                 CACHE.end_inflight(key)
         if not self._stop.is_set():
             self.finished_batch.emit(ready)
+
+    def _record_together(self, end: int) -> None:
+        """Passages of an engine that records several at once: as fast as a single one."""
+        jobs, engine = [], None
+        for seg in self.segments[self.start_index:end]:
+            voice = self.resolver.voice_for(seg)
+            candidate = get_engine(voice.get("engine", "")) if voice else None
+            if (not candidate or getattr(candidate, "batch_size", 1) < 2 or not candidate.available()
+                    or (engine and candidate is not engine) or not any(c.isalnum() for c in seg.text)):
+                continue
+            request = recording_request(candidate, self.resolver.request_for(seg, self.params))
+            request.cancel = self._discard
+            key = segment_key(voice, request)
+            if CACHE.has(key) or CACHE.begin_inflight(key) is not None:
+                continue
+            engine = candidate
+            jobs.append((voice, request, key))
+        if not jobs:
+            return
+        try:
+            if not self._stop.is_set():
+                clips = engine.synthesize_batch([(voice, request) for voice, request, _key in jobs])
+                for (_voice, _request, key), (audio, sr) in zip(jobs, clips):
+                    CACHE.put(key, audio, sr)
+        except EngineError as exc:
+            log.debug("Pré-génération groupée impossible : %s", exc)
+        finally:
+            for _voice, _request, key in jobs:
+                CACHE.end_inflight(key)

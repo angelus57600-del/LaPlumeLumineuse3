@@ -11,10 +11,12 @@ Replies:   {"ok": true, ...} or {"ok": false, "error": "..."}
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import math
 import struct
 import sys
+import time
 import traceback
 import unicodedata
 import wave
@@ -204,6 +206,7 @@ class QwenDesign:
     """Qwen3-TTS 1.7B VoiceDesign — create original voices from a text description."""
 
     MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
+    cancel_file = ""
 
     def __init__(self) -> None:
         self.model = None
@@ -229,7 +232,26 @@ class QwenDesign:
             self.model = Qwen3TTSModel.from_pretrained(
                 source, device_map=device, dtype=dtype,
             )
+            if torch.cuda.is_available():
+                self._speed_up()
         return self.model
+
+    def _speed_up(self) -> None:
+        """Optional: any problem here leaves the library as it is."""
+        try:
+            import importlib.util
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location("qwen_fast", Path(__file__).with_name("qwen_fast.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.install(self.model.model.talker, self._abandoned)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+
+    def _abandoned(self) -> bool:
+        """The program creates this file when nobody waits for the recording any more."""
+        import os
+        return bool(self.cancel_file) and os.path.exists(self.cancel_file)
 
     def download(self, _req: dict) -> dict:
         from huggingface_hub import snapshot_download
@@ -282,6 +304,7 @@ class QwenClone(QwenDesign):
         import torch
         model = self._load()
         items = req["items"]
+        self.cancel_file = req.get("cancel", "")
         texts = [unicodedata.normalize("NFC", item["text"]) for item in items]
         # 12.5 sound codes per second of speech, about one per character. Now and then a passage
         # never ends: without a limit it blocks its whole group for minutes.
@@ -322,10 +345,26 @@ def serve(engine_name: str) -> None:
                 pass
     protocol = sys.stdout
     sys.stdout = sys.stderr
+    try:
+        faulthandler.enable(sys.stderr)      # leaves a trace in the log if a library crashes
+    except (OSError, ValueError, RuntimeError):
+        pass
     adapter = ADAPTERS[engine_name]()
+    loading = [0.0]
+    if hasattr(adapter, "_load"):
+        load = adapter._load
+
+        def timed_load(*args):
+            began = time.monotonic()
+            try:
+                return load(*args)
+            finally:
+                loading[0] += time.monotonic() - began
+        adapter._load = timed_load
     for line in sys.stdin:
         if not line.strip():
             continue
+        loading[0] = 0.0
         try:
             req = json.loads(line)
             if isinstance(req.get("text"), str):
@@ -338,6 +377,7 @@ def serve(engine_name: str) -> None:
             else:
                 raise ValueError(f"opération inconnue : {op}")
             reply["ok"] = True
+            reply["loading"] = round(loading[0], 2)      # not part of the recording speed
         except Exception as exc:  # report every failure to the program
             traceback.print_exc(file=sys.stderr)
             reply = {"ok": False, "error": f"{type(exc).__name__} : {exc}"}

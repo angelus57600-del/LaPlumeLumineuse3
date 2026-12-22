@@ -450,7 +450,15 @@ class MainWindow(QMainWindow):
                 self.config.set("tts_engine", voice["engine"])
                 self.btn_voice.setText(f"  Voix : {voice['name'].split(' — ')[0]}")
                 WorkerClient.close_unused(keep_engine=voice["engine"])
-        self.reading.settings_changed(immediate=(key == "selected_voice"))
+        if key == "selected_voice" and self.book:
+            # A narrator chosen in the character sheet would keep hiding the voice just chosen.
+            self.config.book_meta(self.book.path)["narrator_voice"] = ""
+            self.config.save()
+        testing = self._voice_test is not None and self._voice_test.isRunning()
+        self.cancel_voice_test()
+        self.reading.settings_changed(immediate=(key == "selected_voice"), new_voice=True)
+        if testing and key == "selected_voice":
+            self.test_voice()                   # keep testing, with the voice just chosen
         if key == "selected_voice" and self.reading.state == "idle" and not self.reading.base:
             self.reading.preload()
 
@@ -850,6 +858,7 @@ class MainWindow(QMainWindow):
             self.settings_panel.set_testing(False, "Aucune voix disponible.")
             return
         self.cancel_voice_test()
+        stop_everything()                       # never two voices together
         worker = VoiceTestWorker(voice, int(self.config.get("speed", 100)) / 100,
                                  int(self.config.get("volume", 95)) / 100,
                                  voice_fx=self.config.get("voice_fx"),

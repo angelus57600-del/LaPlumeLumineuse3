@@ -14,7 +14,7 @@ import os
 import tempfile
 import threading
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +36,7 @@ class SynthRequest:
     humanize: str = "off"
     harmonize: bool = False      # bring every voice to the same loudness
     stop: threading.Event = field(default_factory=threading.Event)
+    cancel: threading.Event | None = None      # set when the recording itself is no longer useful
     used_fallback: bool = False  # set when another voice had to read this passage
 
 
@@ -54,6 +55,9 @@ class Engine(ABC):
     paid: bool = False
     max_chars: int = 550
     speed_range: tuple[float, float] = (0.25, 4.0)
+    speed_after: bool = False    # records at normal speed; the speed is applied at playback
+    batch_size: int = 1          # passages recorded in one go by synthesize_batch()
+    loading_seconds: float = 0.0  # total time spent loading models
     module: str = ""             # python module that must be importable
 
     def available(self) -> bool:
@@ -193,6 +197,18 @@ def time_stretch(audio: np.ndarray, sr: int, speed: float) -> np.ndarray:
 
     valid_len = min(len(out), int(round(len(audio) / float(speed))))
     return out[:max(win, valid_len)]
+
+
+def recording_request(engine: Engine, request: SynthRequest) -> SynthRequest:
+    """What has to be recorded: a speed applied afterwards must not record the passage again."""
+    return replace(request, volume=1.0, speed=1.0 if getattr(engine, "speed_after", False) else request.speed)
+
+
+def apply_speed(engine: Engine, audio: np.ndarray, sr: int, request: SynthRequest) -> np.ndarray:
+    """Speed of a recording made at normal speed."""
+    if not getattr(engine, "speed_after", False):
+        return audio
+    return time_stretch(audio, sr, engine.clamp_speed(request.speed))
 
 
 def finish_audio(audio: np.ndarray, volume: float) -> np.ndarray:

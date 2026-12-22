@@ -20,7 +20,8 @@ from PySide6.QtCore import QThread, Signal
 from laplume.core.segmentation import Segment
 
 from .audio_cache import CACHE, segment_key
-from .base import EngineError, SynthRequest, add_pause, apply_gain, get_engine
+from .base import (EngineError, SynthRequest, add_pause, apply_gain, apply_speed, get_engine,
+                   recording_request)
 from .player import AudioPlayer
 from .resolver import ReadingParams, VoiceResolver
 from .emergency import register
@@ -35,12 +36,16 @@ HORIZON_SECONDS = 600     # reading must be safe for this long before it starts
 MAX_AHEAD_SECONDS = 3600  # recorded in advance (the disk cache holds about 3 hours)
 MIN_BUFFER_SECONDS = 10
 SAFETY = 0.85             # recording must finish within 85 % of the listening time
-BATCH_WINDOW = 24         # how far ahead passages of one engine are grouped
+BATCH_WINDOW = 48         # how far ahead passages of one engine are grouped
 SPEECH_SECONDS_PER_CHAR = 1 / 14
+FIRST_BATCH = 8           # the first group is smaller, so that reading starts sooner
+ONLINE_THREADS = 3        # online voices spend their time waiting for the network
 
 # Measured recording cost of each engine (seconds per character), kept between readings.
 _COST: dict[str, float] = {}
-_WARM: set[str] = set()
+# Until an engine has been measured: a book must not wait for the first line of every character.
+_TYPICAL_COST = {"piper": 0.004, "edge": 0.03, "pocket": 0.03, "kyutai": 0.04, "qwen_clone": 0.02}
+_UNKNOWN_COST = 0.03
 
 
 class _Ticker:
@@ -80,6 +85,8 @@ class ReadingWorker(QThread):
         self.player = player or AudioPlayer()
         register(self)
         self._stop = threading.Event()
+        self._discard = threading.Event()
+        self.player.cancelled = self._stop
         self._resume = threading.Event()
         self._resume.set()
         self._offline = False        # after one network failure, stay on the local voice
@@ -89,10 +96,12 @@ class ReadingWorker(QThread):
         self._fallback_audio: dict[int, tuple] = {}   # read by a replacement voice: never cached
         self._errors: dict[int, str] = {}
         self._engines: list[str] = []
+        self._online_index: dict[int, int] = {}       # passage -> online thread in charge of it
         self._buffered = False
         self._play_now = False
         self._batch_seconds = 0.0
         self._batch_limit = 99
+        self._batches = 0
         self._waiting = False
 
     # ── Control (called from the GUI thread) ─────────────────────────────────
@@ -113,6 +122,11 @@ class ReadingWorker(QThread):
         with self._cond:
             self._cond.notify_all()
 
+    def discard(self) -> None:
+        """Stop, and abandon the recording in progress too (another voice needs the engine now)."""
+        self._discard.set()
+        self.stop()
+
     def play_now(self) -> None:
         """Do not wait for the recording to be far enough ahead."""
         self._play_now = True
@@ -130,9 +144,9 @@ class ReadingWorker(QThread):
         return voice, get_engine(voice.get("engine", "")) if voice else None
 
     def _raw_request(self, index: int) -> SynthRequest:
-        request = self.resolver.request_for(self.segments[index], self.params)
-        request.volume = 1.0
-        request.stop = self._stop
+        _voice, engine = self._voice_and_engine(index)
+        request = recording_request(engine, self.resolver.request_for(self.segments[index], self.params))
+        request.stop, request.cancel = self._stop, self._discard
         return request
 
     def _record(self, index: int, voice: dict, engine):
@@ -183,6 +197,8 @@ class ReadingWorker(QThread):
                 return index, None, 0, ""
             audio, sr = recorded
             request = self.resolver.request_for(seg, self.params)
+            if len(audio) > 0 and index not in self._fallback_audio:
+                audio = apply_speed(engine, audio, sr, request)
             if len(audio) > 0:
                 audio, sr = postprocess_audio(audio, sr, request.voice_fx, request.humanize, request.text,
                                               request.harmonize)
@@ -202,27 +218,26 @@ class ReadingWorker(QThread):
     def _mark(self, index: int, audio=None, sr: int = 0) -> None:
         seconds = 0.0
         if audio is not None and sr:
-            speed = float((self.resolver.request_for(self.segments[index], self.params).voice_fx or {}).get("speed", 1))
+            request = self.resolver.request_for(self.segments[index], self.params)
+            speed = float((request.voice_fx or {}).get("speed", 1))
+            if getattr(self._voice_and_engine(index)[1], "speed_after", False):
+                speed *= request.speed
             seconds = len(audio) / sr / speed + self.segments[index].pause
         with self._cond:
             self._ready[index] = seconds
             self._cond.notify_all()
 
     def _learn(self, engine, indices: list[int], seconds: float) -> None:
-        """Remember how fast an engine records. The first call also loads its model: it is only provisional."""
+        """Remember how fast an engine records (*seconds* without the loading of its model)."""
         self._batch_seconds = seconds
         cost = seconds / max(1, sum(len(self.segments[i].text) for i in indices))
-        if engine.name in _WARM:
-            _COST[engine.name] = 0.5 * _COST[engine.name] + 0.5 * cost
-        elif engine.name in _COST:
-            _WARM.add(engine.name)
-            _COST[engine.name] = cost
-        else:
-            _COST[engine.name] = cost
+        _COST[engine.name] = 0.5 * _COST[engine.name] + 0.5 * cost if engine.name in _COST else cost
 
     def _claim_batch(self, first: int, engine) -> list[tuple]:
         """Up to a batch of (index, voice, request, key) not recorded yet, reserved for this thread."""
         size = min(getattr(engine, "batch_size", 1), self._batch_limit)
+        if not self._batches:
+            size = min(size, FIRST_BATCH)
         jobs: list[tuple] = []
         if size < 2:
             return jobs
@@ -241,13 +256,17 @@ class ReadingWorker(QThread):
 
     def _record_batch(self, engine, jobs: list[tuple]) -> None:
         try:
-            began = time.monotonic()
+            began, loaded = time.monotonic(), getattr(engine, "loading_seconds", 0.0)
             clips = engine.synthesize_batch([(voice, request) for _i, voice, request, _k in jobs])
-            self._learn(engine, [job[0] for job in jobs], time.monotonic() - began)
+            self._learn(engine, [job[0] for job in jobs],
+                        time.monotonic() - began - (getattr(engine, "loading_seconds", 0.0) - loaded))
+            self._batches += 1
             for (index, _voice, _request, key), (audio, sr) in zip(jobs, clips):
                 CACHE.put(key, audio, sr)
                 self._mark(index, audio, sr)
         except EngineError as exc:
+            if self._stop.is_set():
+                return                          # abandoned on purpose
             # Usually not enough graphics memory: smaller groups, down to one by one.
             log.warning("Enregistrement groupé impossible (%d passages) : %s", len(jobs), exc)
             self._batch_limit = len(jobs) // 2
@@ -263,6 +282,30 @@ class ReadingWorker(QThread):
             index += 1
         return total
 
+    def _online_recorder(self, share: int) -> None:
+        """One of the threads recording the online voices, while the others record the local ones."""
+        for index in range(self.start_index, len(self.segments)):
+            if self._stop.is_set():
+                return
+            engine = get_engine(self._engines[index])
+            if not engine or not engine.online or not self._spoken(index):
+                continue
+            if self._online_index.setdefault(index, share) != share:
+                continue
+            while self._ahead_seconds() > MAX_AHEAD_SECONDS and not self._stop.wait(2.0):
+                pass
+            try:
+                recorded = self._record(index, *self._voice_and_engine(index))
+                if recorded is None:
+                    return
+                self._mark(index, *recorded)
+            except Exception as exc:
+                if self._stop.is_set():
+                    return
+                self._errors[index] = str(exc) if isinstance(exc, EngineError) else f"Erreur de voix : {exc}"
+                self._mark(index)
+            self._report()
+
     def _recorder(self) -> None:
         index = self.start_index
         while index < len(self.segments) and not self._stop.is_set():
@@ -274,6 +317,9 @@ class ReadingWorker(QThread):
                 continue
             try:
                 voice, engine = self._voice_and_engine(index)
+                if engine and engine.online and self._spoken(index):
+                    index += 1                  # left to the online threads
+                    continue
                 if not self._spoken(index) or not voice or not engine:
                     self._mark(index)
                     continue
@@ -285,12 +331,13 @@ class ReadingWorker(QThread):
                 for job in jobs:
                     CACHE.end_inflight(job[3])
                 known = CACHE.has(segment_key(voice, self._raw_request(index)))
-                began = time.monotonic()
+                began, loaded = time.monotonic(), getattr(engine, "loading_seconds", 0.0)
                 recorded = self._record(index, voice, engine)
                 if recorded is None:
                     return
                 if not known and index not in self._fallback_audio:
-                    self._learn(engine, [index], time.monotonic() - began)
+                    self._learn(engine, [index],
+                                time.monotonic() - began - (getattr(engine, "loading_seconds", 0.0) - loaded))
                 self._mark(index, *recorded)
             except Exception as exc:
                 if self._stop.is_set():
@@ -300,10 +347,10 @@ class ReadingWorker(QThread):
                 self._mark(index)
             self._report()
 
-    def _seconds_to_wait(self, index: int) -> float | None:
-        """0 when reading from *index* can no longer catch the recorder up; None when not known yet."""
+    def _seconds_to_wait(self, index: int) -> float:
+        """0 when reading from *index* can no longer catch the recorder up."""
         listen = missing = buffered = 0.0
-        unknown = hole = False
+        hole = False
         for i in range(index, len(self.segments)):
             if i in self._ready:
                 listen += self._ready[i]
@@ -313,15 +360,12 @@ class ReadingWorker(QThread):
                 hole = True
                 chars = len(self.segments[i].text)
                 listen += chars * SPEECH_SECONDS_PER_CHAR / max(0.25, self.params.speed) + self.segments[i].pause
-                cost = _COST.get(self._engines[i])
-                unknown = unknown or cost is None
-                missing += chars * (cost or 0.0)
+                name = self._engines[i]
+                missing += chars * _COST.get(name, _TYPICAL_COST.get(name, _UNKNOWN_COST))
             if listen >= HORIZON_SECONDS:
                 break
         if not hole:
             return 0.0
-        if unknown:
-            return None
         wait = max(0.0, missing - SAFETY * listen)
         if buffered < max(MIN_BUFFER_SECONDS, 1.5 * self._batch_seconds):
             wait = max(wait, self._batch_seconds, 1.0)
@@ -332,7 +376,7 @@ class ReadingWorker(QThread):
         eta = -1
         if self._waiting:
             seconds = self._seconds_to_wait(self.current_index)
-            eta = 0 if seconds is None else max(1, int(seconds))
+            eta = max(1, int(seconds)) if self._batch_seconds else 0        # nothing measured yet: « préparation »
         self.recording.emit(len(self._ready), total, eta)
 
     def _wait_for_recording(self, index: int) -> None:
@@ -387,10 +431,9 @@ class ReadingWorker(QThread):
         request.used_fallback = True
         return get_engine(offline["engine"]).synthesize(offline, request)
 
-    def _is_online_main(self) -> bool:
-        voice = self.resolver.main_voice()
-        engine = get_engine(voice.get("engine", "")) if voice else None
-        return bool(engine and engine.online)
+    def _has_online(self) -> bool:
+        engines = [get_engine(name) for name in set(self._engines[self.start_index:]) if name]
+        return any(engine and engine.online for engine in engines)
 
     def _put_item(self, out: queue.Queue, item) -> bool:
         while not self._stop.is_set():
@@ -404,8 +447,8 @@ class ReadingWorker(QThread):
     def _producer(self, out: queue.Queue) -> None:
         indices = range(self.start_index, len(self.segments))
         try:
-            if self._is_online_main() and not self._buffered:
-                # Online voices are I/O-bound: prepare 3 segments in parallel while
+            if self._has_online() and not self._buffered:
+                # Online voices (even of a single character) are I/O-bound: prepare 3 segments in parallel while
                 # delivering them strictly in order so the playback queue never runs dry.
                 pending: list = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
@@ -459,6 +502,9 @@ class ReadingWorker(QThread):
         self._buffered = self._needs_recording()
         if self._buffered:
             threading.Thread(target=self._recorder, daemon=True).start()
+            if self._has_online():
+                for share in range(ONLINE_THREADS):
+                    threading.Thread(target=self._online_recorder, args=(share,), daemon=True).start()
             self._wait_for_recording(self.start_index)
         try:
             self._play_all()

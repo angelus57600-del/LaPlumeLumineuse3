@@ -21,7 +21,7 @@ from PySide6.QtCore import QThread, Signal
 from laplume.core.analysis import Chapter
 from laplume.core.segmentation import CLONED_VOICE_SEGMENT_CHARS, Segment, split_segments
 from laplume.tts.audio_cache import CACHE, segment_key
-from laplume.tts.base import EngineError, apply_gain, get_engine
+from laplume.tts.base import EngineError, apply_gain, apply_speed, get_engine, recording_request
 from laplume.tts.resolver import ReadingParams, VoiceResolver
 from laplume.tts.voice_fx import postprocess_audio
 
@@ -160,9 +160,10 @@ class AudioExportWorker(QThread):
         request = self.resolver.request_for(seg, self.params)
         request.stop = self._stop
         # The effects level the loudness again: the volume has to come after them.
-        volume, request.volume = request.volume, 1.0
-        audio, sr = CACHE.get(segment_key(voice, request)) or engine.synthesize(voice, request)
+        volume, recording = request.volume, recording_request(engine, request)
+        audio, sr = CACHE.get(segment_key(voice, recording)) or engine.synthesize(voice, recording)
         if len(audio) > 0:
+            audio = apply_speed(engine, audio, sr, request)
             audio, sr = postprocess_audio(audio, sr, request.voice_fx, request.humanize, request.text,
                                           request.harmonize)
         return apply_gain(audio, volume), sr

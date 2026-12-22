@@ -20,6 +20,9 @@ from .emergency import register
 
 log = logging.getLogger(__name__)
 
+# Opening or closing two streams at the same moment corrupts the memory of the program.
+PORTAUDIO = threading.RLock()
+
 _output_device: str = ""        # device name chosen in the settings ("" = Windows default)
 
 
@@ -86,70 +89,108 @@ class AudioPlayer:
 
     def __init__(self, ambience: AmbienceLayer | None = None) -> None:
         self.ambience = ambience
-        self._stop = threading.Event()
+        self.cancelled: threading.Event | None = None    # set for good by the owner: nothing may play after that
         self._stream = None
         self._stream_sr = 0
         self._stream_dev: int | None = None
-        self._lock = threading.Lock()
+        self._turn = 0                      # raised by each clip and each stop: older clips give way
+        self._turn_lock = threading.Lock()
+        self._playing = threading.RLock()   # only one thread at a time may touch the stream
         register(self)
+
+    def _next_turn(self) -> int:
+        with self._turn_lock:
+            self._turn += 1
+            return self._turn
 
     def _ensure_stream(self, sample_rate: int):
         import sounddevice as sd
         dev = _device_index()
         if self._stream is not None and self._stream.active and self._stream_sr == sample_rate and self._stream_dev == dev:
             return self._stream
-        self.close()
-        stream = sd.OutputStream(samplerate=sample_rate, channels=1, dtype="float32", device=dev)
-        stream.start()
+        self._close_stream()
+        with PORTAUDIO:
+            stream = sd.OutputStream(samplerate=sample_rate, channels=1, dtype="float32", device=dev)
+            stream.start()
         self._stream, self._stream_sr, self._stream_dev = stream, sample_rate, dev
         return stream
 
+    def _close_stream(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            with PORTAUDIO:
+                try:
+                    stream.abort()
+                    stream.close()
+                except Exception:
+                    pass
+
     def write_block(self, audio: np.ndarray, sample_rate: int) -> None:
         """Write one preview block, keeping the output stream open across FX changes."""
-        stream = self._ensure_stream(sample_rate)
-        stream.write(np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1))
+        with self._playing:
+            stream = self._ensure_stream(sample_rate)
+            stream.write(np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1))
+
+    def start(self, audio: np.ndarray, sample_rate: int) -> threading.Thread:
+        """Play *audio* in the background, in place of the clip being played."""
+        turn = self._next_turn()
+
+        def run() -> None:
+            try:
+                self._play(audio, sample_rate, turn)
+            except EngineError as exc:
+                log.warning("%s", exc)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
 
     def play(self, audio: np.ndarray, sample_rate: int) -> float:
         """Play *audio* seamlessly on the persistent stream; returns fraction played (0.0..1.0)."""
+        return self._play(audio, sample_rate, self._next_turn())
+
+    def _play(self, audio: np.ndarray, sample_rate: int, turn: int) -> float:
         if audio is None or len(audio) == 0:
             return 1.0
-        self._stop.clear()
         data = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1)
         total = len(data)
         block = max(256, int(sample_rate * self.BLOCK_SECONDS))
         start, failures = 0, 0
-        while start < total:
-            if self._stop.is_set():
-                self.close()
-                return start / total
-            try:
-                self._ensure_stream(sample_rate).write(data[start:start + block])
-                start += block
-                failures = 0
-            except Exception as exc:
-                self.close()
-                if self._stop.is_set():
+
+        def interrupted() -> bool:
+            return turn != self._turn or (self.cancelled is not None and self.cancelled.is_set())
+
+        with self._playing:                 # an older clip leaves within one block
+            while start < total:
+                if interrupted():
+                    self._close_stream()
                     return start / total
-                # Reopen the output and carry on: skipping the clip would race through the book in silence.
-                failures += 1
-                log.warning("Lecture audio impossible (essai %d) : %s", failures, exc)
-                if failures >= 3:
-                    raise EngineError("La sortie audio ne répond pas. Vérifiez le casque ou les haut-parleurs, "
-                                      "puis relancez la lecture.") from exc
-                time.sleep(0.3)
+                try:
+                    self._ensure_stream(sample_rate).write(data[start:start + block])
+                    start += block
+                    failures = 0
+                except Exception as exc:
+                    self._close_stream()
+                    if interrupted():
+                        return start / total
+                    # Reopen the output and carry on: skipping the clip would race through the book in silence.
+                    failures += 1
+                    log.warning("Lecture audio impossible (essai %d) : %s", failures, exc)
+                    if failures >= 3:
+                        raise EngineError("La sortie audio ne répond pas. Vérifiez le casque ou les haut-parleurs, "
+                                          "puis relancez la lecture.") from exc
+                    time.sleep(0.3)
         return 1.0
 
     def stop(self) -> None:
         """Interrupt the current clip immediately."""
-        self._stop.set()
+        self._next_turn()
 
     def close(self) -> None:
-        """Close the underlying audio stream cleanly."""
-        with self._lock:
-            stream, self._stream = self._stream, None
-        if stream is not None:
+        """Stop, then close the audio stream once nobody uses it any more."""
+        self._next_turn()
+        if self._playing.acquire(timeout=2.0):
             try:
-                stream.abort()
-                stream.close()
-            except Exception:
-                pass
+                self._close_stream()
+            finally:
+                self._playing.release()

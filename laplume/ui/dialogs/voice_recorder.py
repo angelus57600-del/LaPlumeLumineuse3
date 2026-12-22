@@ -17,7 +17,7 @@ from laplume.storage import paths
 from laplume.storage.config import Config
 from laplume.tts.base import trim_silence
 from laplume.tts.loopback import LoopbackStream, output_sources
-from laplume.tts.player import AudioPlayer
+from laplume.tts.player import PORTAUDIO, AudioPlayer
 
 from laplume.ui.widgets.clone_engine_combo import CloneEngineCombo
 
@@ -262,9 +262,10 @@ class VoiceRecorderDialog(Dialog):
                 self._rate = self._stream.samplerate
             else:
                 self._rate = RECORD_SR
-                self._stream = sd.InputStream(samplerate=RECORD_SR, channels=1, dtype="float32",
-                                              device=dev, callback=callback)
-                self._stream.start()
+                with PORTAUDIO:
+                    self._stream = sd.InputStream(samplerate=RECORD_SR, channels=1, dtype="float32",
+                                                  device=dev, callback=callback)
+                    self._stream.start()
         except Exception as exc:
             self._stream = None
             QMessageBox.warning(self, "Source inaccessible", f"Impossible d'enregistrer cette source :\n{exc}")
@@ -282,8 +283,9 @@ class VoiceRecorderDialog(Dialog):
         self._timer.stop()
         if self._stream is not None:
             try:
-                self._stream.stop()
-                self._stream.close()
+                with PORTAUDIO:
+                    self._stream.stop()
+                    self._stream.close()
             except Exception:
                 pass
             self._stream = None
@@ -335,12 +337,7 @@ class VoiceRecorderDialog(Dialog):
     def _play_preview(self) -> None:
         if self._audio is None or len(self._audio) == 0:
             return
-        self._player.stop()
-        clip = self._audio.copy()
-        self._play_thread = threading.Thread(
-            target=lambda: self._player.play(clip, RECORD_SR), daemon=True
-        )
-        self._play_thread.start()
+        self._player.start(self._audio.copy(), RECORD_SR)
 
     def _pick_save_dir(self) -> None:
         folder = QFileDialog.getExistingDirectory(

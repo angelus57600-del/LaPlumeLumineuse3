@@ -94,7 +94,7 @@ class BookActions:
             meta["character_fx"] = dialog.character_fx()
             self.window.config.set("harmonize", dialog.harmonize())
             self.window.settings_panel.set_values(self.window.config)
-            self.window.reading.settings_changed()
+            self.window.reading.settings_changed(immediate=True, new_voice=True)
 
     def summary(self, path: str) -> None:
         """Résumé automatique."""

@@ -222,6 +222,8 @@ class IsolatedEngine(Engine):
 
     env = ""
     language = "French"
+    speed_after = True
+
     def __init__(self) -> None:
         self.client = WorkerClient(self.name, self.env)
 
@@ -279,11 +281,16 @@ class IsolatedEngine(Engine):
             raise EngineError(self.unavailable_reason())
         out = temp_audio_path(".wav")
         try:
-            self.client.request({"op": "synth", "text": request.text, "out": out, **self.payload(voice, request)})
+            self._ask({"op": "synth", "text": request.text, "out": out, **self.payload(voice, request)})
             audio, sr = decode_audio_file(out)
         finally:
             remove_quietly(out)
         return self._finish(audio, sr, request)
+
+    def _ask(self, payload: dict) -> dict:
+        reply = self.client.request(payload)
+        self.loading_seconds += float(reply.get("loading", 0.0))
+        return reply
 
     def _finish(self, audio, sr: int, request: SynthRequest) -> Audio:
         audio = trim_silence(audio, sr)

@@ -79,7 +79,6 @@ def reading(monkeypatch):
     monkeypatch.setattr(prefetch, "MIN_BUFFER_SECONDS", 0.0)
     monkeypatch.setattr(prefetch, "SPEECH_SECONDS_PER_CHAR", 0.002)
     prefetch._COST.clear()
-    prefetch._WARM.clear()
 
     def make(count=10):
         segments = [Segment(f"Passage {i:02d}", i * 12, i * 12 + 10, speaker=NARRATOR,
@@ -90,7 +89,6 @@ def reading(monkeypatch):
         return worker, player, engine
     yield make
     prefetch._COST.clear()
-    prefetch._WARM.clear()
 
 
 def test_slow_voice_is_read_without_stops(reading):

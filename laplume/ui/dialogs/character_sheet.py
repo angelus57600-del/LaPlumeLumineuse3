@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialogButtonBox, QHBoxLayo
 
 from laplume.core.segmentation import Segment
 from laplume.tts.catalog import VoiceCatalog
+from laplume.tts.emergency import stop_everything
 from laplume.tts.voice_fx import CUSTOM_PRESET_LABEL, VOICE_PRESETS, VOLUME_RANGE, VoiceTransform, combine_fx
 from laplume.tts.voice_test import VoiceTestWorker, retire
 from laplume.ui.widgets.voice_fx_editor import VoiceFxEditor
@@ -87,6 +88,7 @@ class CharacterSheetDialog(Dialog):
         self._narrator_fx = VoiceTransform.from_dict(narrator_fx).to_dict()
         self._character_fx = {k: VoiceTransform.from_dict(v).to_dict() for k, v in (character_fx or {}).items()}
         self._fx_target: str = NARRATOR_TARGET
+        self._tested = ""                       # who is being tested
         self._tester: VoiceTestWorker | None = None
         self._fx_debounce = QTimer(self)
         self._fx_debounce.setSingleShot(True)
@@ -102,17 +104,14 @@ class CharacterSheetDialog(Dialog):
         for voice in self._voices:
             self.narrator_combo.addItem(voice["name"], voice["id"])
         self.narrator_combo.setCurrentIndex(max(0, self.narrator_combo.findData(narrator_voice)))
+        self.narrator_combo.currentIndexChanged.connect(lambda _: self._on_voice_changed(NARRATOR_TARGET))
         self.narr_fx_combo = self._make_preset_combo(self._narrator_fx)
         self.narr_fx_combo.currentIndexChanged.connect(lambda _: self._on_inline_preset(NARRATOR_TARGET, self.narr_fx_combo))
         self.btn_narr_fx = QPushButton("Curseurs")
         self.btn_narr_fx.setToolTip("Affiner la hauteur, le timbre et la vitesse du Narrateur")
         self.btn_narr_fx.clicked.connect(lambda: self._select_fx_target(NARRATOR_TARGET))
         narr_test = QPushButton("Tester")
-        narr_test.clicked.connect(lambda: self._test_voice(
-            self.narrator_combo.currentData() or "",
-            "Le narrateur lit le récit avec calme et clarté.",
-            fx_provider=self._narrator_provider,
-        ))
+        narr_test.clicked.connect(self._test_narrator)
         narr_row.addWidget(narr_lbl)
         narr_row.addWidget(self.narrator_combo, 1)
         self.narr_volume = VolumeControl(self._volume_of(NARRATOR_TARGET),
@@ -263,6 +262,7 @@ class CharacterSheetDialog(Dialog):
             for voice in self._voices:
                 v_combo.addItem(voice["name"], voice["id"])
             v_combo.setCurrentIndex(max(0, v_combo.findData(self._choices.get(name, AUTOMATIC))))
+            v_combo.currentIndexChanged.connect(lambda _=0, n=name: self._on_voice_changed(n))
             self.table.setCellWidget(row, 3, v_combo)
             self._combos[name] = v_combo
 
@@ -546,16 +546,26 @@ class CharacterSheetDialog(Dialog):
             self.btn_fx_test.setText("Tester la voix")
             return
         if self._fx_target == NARRATOR_TARGET:
-            self._test_voice(
-                self.narrator_combo.currentData() or "",
-                "Le narrateur lit le récit avec calme et clarté.",
-                fx_provider=self._narrator_provider,
-            )
+            self._test_narrator()
         else:
             target = self._fx_target
             self._test_character(target)
 
+    def _on_voice_changed(self, target: str) -> None:
+        """Another voice for the one being tested: test that voice instead of repeating the old one."""
+        if self._tested == target and self._tester and self._tester.isRunning():
+            if target == NARRATOR_TARGET:
+                self._test_narrator()
+            else:
+                self._test_character(target)
+
+    def _test_narrator(self) -> None:
+        self._tested = NARRATOR_TARGET
+        self._test_voice(self.narrator_combo.currentData() or "",
+                         "Le narrateur lit le récit avec calme et clarté.", fx_provider=self._narrator_provider)
+
     def _test_character(self, character: str) -> None:
+        self._tested = character
         self._save_current_widgets()
         vid = self._choices.get(character, "")
         if not vid:
@@ -577,6 +587,7 @@ class CharacterSheetDialog(Dialog):
             QMessageBox.information(self, "Tester", "Cette voix n'est pas encore installée.")
             return
         retire(self._tester)
+        stop_everything()                       # never two voices together
         cfg = getattr(self.parent(), "config", None)
         speed = int(cfg.get("speed", 100)) / 100 if cfg else 1.0
         volume = int(cfg.get("volume", 95)) / 100 if cfg else 0.95

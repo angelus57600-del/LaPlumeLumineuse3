@@ -11,6 +11,7 @@ from PySide6.QtCore import QThread, Signal
 from .base import EngineError, SynthRequest, finish_audio, get_engine
 from .emergency import register
 from .player import AudioPlayer, current_output_name
+from .threads import keep_until_finished
 from .voice_fx import postprocess_audio
 
 TEST_SENTENCE = (
@@ -19,9 +20,6 @@ TEST_SENTENCE = (
     "Es-tu certain que cette carte mène vraiment jusqu'à la tour de verre ? "
     "Regarde ce symbole gravé dans la pierre : l'aventure ne fait que commencer !"
 )
-
-
-_RETIRED: set[QThread] = set()
 
 
 def retire(worker: "VoiceTestWorker | None") -> None:
@@ -38,11 +36,8 @@ def retire(worker: "VoiceTestWorker | None") -> None:
         except (RuntimeError, TypeError):
             pass
     worker.cancel()
-    if worker.isRunning() and not worker.wait(300):
-        _RETIRED.add(worker)
-        worker.finished.connect(lambda: _RETIRED.discard(worker))
-        if worker.isFinished():
-            _RETIRED.discard(worker)
+    if not worker.wait(300):
+        keep_until_finished(worker)
 
 
 class VoiceTestWorker(QThread):

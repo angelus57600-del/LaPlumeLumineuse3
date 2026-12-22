@@ -107,8 +107,7 @@ class LibraryController(QObject):
         loader = BookLoader(path, self._token)
         loader.loaded.connect(self._on_loaded)
         loader.failed.connect(self._on_failed)
-        loader.finished.connect(lambda l=loader: self._loaders.remove(l) if l in self._loaders else None)
-        self._loaders.append(loader)
+        self._loaders = [old for old in self._loaders if not old.wait(0)] + [loader]
         loader.start()
 
     def _on_loaded(self, book: LoadedBook, token: int) -> None:

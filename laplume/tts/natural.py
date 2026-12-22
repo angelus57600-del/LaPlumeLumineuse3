@@ -1,6 +1,9 @@
 """Natural local voices: Pocket TTS (CPU) and Kyutai TTS (GPU)."""
 from __future__ import annotations
 
+import threading
+from pathlib import Path
+
 from laplume.storage import paths
 
 from .base import (Audio, EngineError, SynthRequest, decode_audio_file, register, remove_quietly,
@@ -105,7 +108,7 @@ class QwenCloneEngine(IsolatedEngine):
     heavy = True
     slow = True
     max_chars = 260
-    batch_size = 8               # measured: 4 passages take about as long as one
+    batch_size = 8               # as long as a single one; 16 fill the memory of a shared 12 GB card
 
     def payload(self, voice: dict, request: SynthRequest) -> dict:
         reference = voice.get("speaker_wav") or voice.get("prompt")
@@ -118,13 +121,24 @@ class QwenCloneEngine(IsolatedEngine):
         if not self.available():
             raise EngineError(self.unavailable_reason())
         outs = [temp_audio_path(".wav") for _ in jobs]
+        cancel_file = outs[0] + ".stop"
+        finished = threading.Event()
+        cancel = jobs[0][1].cancel
+        if cancel is not None:
+            def watch() -> None:
+                while not finished.wait(0.1):
+                    if cancel.is_set():
+                        Path(cancel_file).touch()
+                        return
+            threading.Thread(target=watch, daemon=True).start()
         try:
             items = [{"text": request.text, "out": out, "voice": self.payload(voice, request)["voice"]}
                      for (voice, request), out in zip(jobs, outs)]
-            self.client.request({"op": "synth_batch", "language": "French", "items": items})
+            self._ask({"op": "synth_batch", "language": "French", "items": items, "cancel": cancel_file})
             return [self._finish(*decode_audio_file(out), request) for (_voice, request), out in zip(jobs, outs)]
         finally:
-            for out in outs:
+            finished.set()
+            for out in (*outs, cancel_file):
                 remove_quietly(out)
 
 

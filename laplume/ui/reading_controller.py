@@ -16,10 +16,11 @@ from laplume.storage.config import Config
 from laplume.tts.audio_cache import BookPreloader
 from laplume.tts.base import get_engine
 from laplume.tts.catalog import VoiceCatalog
-from laplume.tts.emergency import register
+from laplume.tts.emergency import register, stop_everything
 from laplume.tts.live_reading import LiveReadingPreparer
 from laplume.tts.prefetch import ReadingWorker
 from laplume.tts.preload import VoicePreloader
+from laplume.tts.threads import keep_until_finished, wait_for_all
 from laplume.tts.resolver import ReadingParams, VoiceResolver
 from laplume.tts.voice_fx import combine_fx
 
@@ -56,7 +57,6 @@ class ReadingController(QObject):
         self._preparer: LiveReadingPreparer | None = None
         self._preloader: BookPreloader | None = None
         self._generation = 0
-        self._zombies: list = []      # threads still finishing after a stop (kept alive)
         self._restart_timer = QTimer(self)
         self._restart_timer.setSingleShot(True)
         self._restart_timer.setInterval(RESTART_DELAY_MS)
@@ -93,13 +93,17 @@ class ReadingController(QObject):
             humanize=self.config.get("humanize", "off"),
         )
 
-    def settings_changed(self, immediate: bool = False) -> None:
+    def settings_changed(self, immediate: bool = False, new_voice: bool = False) -> None:
         """Speed, volume, voice or interpretation changed: always applies.
 
         Voice switches restart immediately; slider drags are debounced by
         RESTART_DELAY_MS so dragging speed/volume does not restart repeatedly.
         """
         self._live_segments = None
+        if new_voice and self._worker:
+            self._worker.discard()              # silence the old voice at once and free its engine
+        if new_voice and self._preloader:
+            self._preloader.discard()
         if self.state == PLAYING:
             if immediate:
                 self._restart_timer.stop()
@@ -118,12 +122,8 @@ class ReadingController(QObject):
             return
         loader = VoicePreloader(voice)
         loader.status.connect(lambda msg: self.state == IDLE and self.status.emit(msg))
-        self._keep_alive_until_done(loader)
         loader.start()
-
-    def _keep_alive_until_done(self, thread) -> None:
-        self._zombies.append(thread)
-        thread.finished.connect(lambda t=thread: t in self._zombies and self._zombies.remove(t))
+        keep_until_finished(loader)
 
     # ── Book ─────────────────────────────────────────────────────────────────
     def set_book(self, book: LoadedBook | None, start_index: int = 0) -> None:
@@ -157,7 +157,7 @@ class ReadingController(QObject):
         if main["engine"] == "kyutai":
             limit = 1
         elif self.catalog.is_slow(main["id"]) or bool(main_engine and main_engine.heavy):
-            limit = 2
+            limit = 8 if getattr(main_engine, "batch_size", 1) > 1 else 2
         else:
             limit = 8
         loader = BookPreloader(segments, max(0, start), resolver, self.params(), limit=limit)
@@ -173,7 +173,7 @@ class ReadingController(QObject):
             loader = self._preloader
             self._preloader = None
             loader.stop()
-            self._keep_alive(loader)
+            keep_until_finished(loader)
 
     # ── Transport ────────────────────────────────────────────────────────────
     def toggle(self) -> None:
@@ -227,7 +227,7 @@ class ReadingController(QObject):
         self._restart_timer.stop()
         if self._preparer:
             self._preparer.cancel()
-            self._keep_alive(self._preparer)
+            keep_until_finished(self._preparer)
             self._preparer = None
         self._stop_worker()
         if self.state != IDLE:
@@ -290,6 +290,7 @@ class ReadingController(QObject):
         return out
 
     def _start_worker(self, resolver: VoiceResolver) -> None:
+        stop_everything(keep=self)              # a voice test must not speak over the book
         self._stop_preloader()
         self._stop_worker()
         self.playback = self._playback_segments(resolver)
@@ -313,13 +314,7 @@ class ReadingController(QObject):
             worker = self._worker
             self._worker = None
             worker.stop()
-            self._keep_alive(worker)
-
-    def _keep_alive(self, thread) -> None:
-        """A slow engine may still be generating: keep the thread referenced until it ends."""
-        if thread.isRunning():
-            self._zombies.append(thread)
-            thread.finished.connect(lambda t=thread: t in self._zombies and self._zombies.remove(t))
+            keep_until_finished(worker)
 
     def _restart_now(self) -> None:
         if self.state == PLAYING:
@@ -337,7 +332,7 @@ class ReadingController(QObject):
     def _on_done(self, gen: int) -> None:
         if gen != self._generation:
             return
-        self._worker = None
+        self._stop_worker()                     # its thread is still ending
         self._set_state(IDLE)
         self.index = 0
         self.position_changed.emit(len(self.base), len(self.base))
@@ -375,6 +370,7 @@ class ReadingController(QObject):
         if preparer is not self._preparer:
             return
         self._preparer = None
+        keep_until_finished(preparer)
         self._live_segments = segments
         log.info("Lecture vivante prête : %s", stats)
         self.status.emit("Lecture vivante IA prête.")
@@ -384,6 +380,7 @@ class ReadingController(QObject):
         if preparer is not self._preparer:
             return
         self._preparer = None
+        keep_until_finished(preparer)
         self._set_state(IDLE)
         self.error.emit(message)
 
@@ -391,5 +388,4 @@ class ReadingController(QObject):
         """Stop everything before the window closes."""
         self._stop_preloader()
         self.stop()
-        for thread in list(self._zombies):
-            thread.wait(3000)
+        wait_for_all(3000)

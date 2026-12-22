@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import random
 import re
-import threading
 import time
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from laplume.storage import paths
 from laplume.storage.config import Config
 from laplume.tts.base import trim_silence
 from laplume.tts.catalog import VoiceCatalog
+from laplume.tts.emergency import stop_everything
 from laplume.tts.player import AudioPlayer
 from laplume.tts.voice_design import (
     QWEN_DESIGN_ENGINE, VOICE_AGES, VOICE_MOODS, VOICE_TEXTURES, VOICE_TONES, VOICE_TYPES,
@@ -148,6 +148,7 @@ class VoiceStudioDialog(Dialog):
         self.lbl_read_engine.setObjectName("Muted")
         self.lbl_read_engine.setWordWrap(True)
         self.combo_base.currentIndexChanged.connect(self._sync_read_engine)
+        self.combo_base.currentIndexChanged.connect(self._retest)
         top_grid.addWidget(QLabel("Moteur de lecture :"), 2, 0)
         top_grid.addWidget(self.combo_read_engine, 2, 1)
         top_grid.addWidget(self.lbl_read_engine, 2, 2, 1, 2)
@@ -538,10 +539,8 @@ class VoiceStudioDialog(Dialog):
     def _play_ai_preview(self) -> None:
         if self._design_audio is None or len(self._design_audio) == 0:
             return
-        self._design_player.stop()
-        clip = self._design_audio.copy()
-        sr = self._design_sr
-        threading.Thread(target=lambda: self._design_player.play(clip, sr), daemon=True).start()
+        stop_everything()
+        self._design_player.start(self._design_audio.copy(), self._design_sr)
 
     def _export_ai_wav(self) -> None:
         if self._design_audio is None or len(self._design_audio) == 0:
@@ -905,6 +904,7 @@ class VoiceStudioDialog(Dialog):
             QMessageBox.information(self, "Tester la voix", "Cette voix de base n'est pas encore installée.")
             return
         text = self.test_edit.text().strip() or TEST_SENTENCE
+        stop_everything()                       # never two voices together
         volume = int(self.config.get("volume", 95)) / 100.0
         worker = VoiceTestWorker(
             voice, speed=1.0, volume=volume, text=text,
@@ -920,6 +920,12 @@ class VoiceStudioDialog(Dialog):
         self.status_lbl.setText("Génération et application des effets…")
         self._start_progress("Préparation de la voix", 25 if self.catalog.is_slow(voice["id"]) else 6)
         worker.start()
+
+    def _retest(self, _index: int = 0) -> None:
+        """Another base voice while a test is playing: test that one instead."""
+        if self._tester and self._tester.isRunning():
+            self._toggle_test()
+            self._toggle_test()
 
     def _on_test_status(self, msg: str) -> None:
         self.status_lbl.setText(msg)

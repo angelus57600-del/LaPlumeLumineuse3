@@ -19,9 +19,15 @@ def register(source) -> None:
     _SOURCES.add(source)
 
 
-def stop_everything() -> None:
-    """Stop every voice now, whatever started it. Each source is stopped even if another one fails."""
+def stop_everything(keep=None) -> None:
+    """Stop every voice now, whatever started it (*keep* excepted).
+
+    Also called before a new voice starts, so that two never speak together.
+    Each source is stopped even if another one fails.
+    """
     for source in list(_SOURCES):
+        if source is keep:
+            continue
         try:
             source.stop()
         except RuntimeError:            # Qt object already destroyed
