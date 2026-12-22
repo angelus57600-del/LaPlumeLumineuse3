@@ -1,4 +1,6 @@
 # La Plume Lumineuse 3 — dépendances de base
+setuptools>=68
+wheel>=0.42
 PySide6>=6.6
 numpy>=1.26,<2   # Chatterbox (voix clonée) exige numpy 1.x : ne pas monter en 2.x
 sounddevice>=0.4

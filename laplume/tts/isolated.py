@@ -239,16 +239,21 @@ class IsolatedEngine(Engine):
         return f"Le moteur {self.label} n'est pas encore installé ({ENVIRONMENTS[self.env].size_label})."
 
     def install_commands(self) -> list[list[str]]:
-        """pip into the engine folder, then download the models."""
+        """Ensure build tools, pip into the engine folder, then download the models."""
         self.client.close()
         spec = ENVIRONMENTS[self.env]
         target = str(env_dir(self.env))
+        # Embedded Python on Windows ignores PYTHONPATH (used by pip build isolation),
+        # so ensure setuptools/wheel are in site-packages and disable build isolation.
+        ensure_build = [python_exe(), "-m", "pip", "install", "--quiet",
+                        "--no-warn-script-location", "setuptools", "wheel"]
         pip = [python_exe(), "-m", "pip", "install", "--target", target, "--upgrade",
-               "--no-cache-dir", "--no-warn-script-location", "--progress-bar", "off", *spec.packages]
+               "--no-build-isolation", "--no-cache-dir", "--no-warn-script-location",
+               "--progress-bar", "off", *spec.packages]
         if spec.index_url:
             pip += ["--extra-index-url", spec.index_url]
         download = [python_exe(), "-u", worker_script(), "--env", target, "--engine", self.name, "--download"]
-        return [pip, download]
+        return [ensure_build, pip, download]
 
     def mark_installed(self) -> None:
         """Written by the install dialog after every command succeeded."""
