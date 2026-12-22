@@ -44,7 +44,7 @@ ONLINE_THREADS = 3        # online voices spend their time waiting for the netwo
 # Measured recording cost of each engine (seconds per character), kept between readings.
 _COST: dict[str, float] = {}
 # Until an engine has been measured: a book must not wait for the first line of every character.
-_TYPICAL_COST = {"piper": 0.004, "edge": 0.03, "pocket": 0.03, "kyutai": 0.04, "qwen_clone": 0.02}
+_TYPICAL_COST = {"piper": 0.004, "edge": 0.03, "pocket": 0.03, "kyutai": 0.04, "qwen_clone": 0.01}
 _UNKNOWN_COST = 0.03
 
 

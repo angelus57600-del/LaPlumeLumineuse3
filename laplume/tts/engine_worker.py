@@ -245,6 +245,7 @@ class QwenDesign:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             module.install(self.model.model.talker, self._abandoned)
+            module.decode_in_pairs(self.model.model.speech_tokenizer)
         except Exception:
             traceback.print_exc(file=sys.stderr)
 
