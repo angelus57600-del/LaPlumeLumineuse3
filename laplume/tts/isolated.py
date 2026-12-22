@@ -126,7 +126,9 @@ class WorkerClient:
         WorkerClient._all.append(self)
 
     def _start(self) -> None:
-        if self.engine in ("qwen_clone", "qwen_design", "kyutai"):
+        # Keep reading engines (qwen_clone, kyutai, pocket) alive in memory together so
+        # multi-character narration never stops and reloads models between paragraphs.
+        if self.engine == "qwen_design":
             self.close_unused(keep_engine=self.engine)
         paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
         paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)

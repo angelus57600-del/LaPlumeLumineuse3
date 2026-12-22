@@ -12,8 +12,8 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialogButtonBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
+    QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from laplume.storage import paths
@@ -323,6 +323,18 @@ class VoiceStudioDialog(Dialog):
         gen_row.addWidget(self.btn_ai_export)
         layout.addLayout(gen_row)
 
+        self.ai_progress = QProgressBar()
+        self.ai_progress.setRange(0, 100)
+        self.ai_progress.setValue(0)
+        self.ai_progress.setFormat("Création de la voix : %p %")
+        self.ai_progress.setFixedHeight(18)
+        self.ai_progress.hide()
+        layout.addWidget(self.ai_progress)
+
+        self._ai_prog_timer = QTimer(self)
+        self._ai_prog_timer.setInterval(350)
+        self._ai_prog_timer.timeout.connect(self._tick_ai_progress)
+
         save_box = QGroupBox("Enregistrer la voix générée dans La Plume Lumineuse")
         save_grid = QGridLayout(save_box)
         self.ai_name_edit = QLineEdit()
@@ -331,6 +343,10 @@ class VoiceStudioDialog(Dialog):
         self.combo_ai_target.addItem("Pocket TTS (accès clonage requis)", "pocket")
         self.combo_ai_target.addItem("Qwen3-TTS Base (NVIDIA)", "qwen_clone")
         self.combo_ai_target.setCurrentIndex(preferred_clone_index())
+        self.ai_dir_edit = QLineEdit(str(paths.RECORDED_VOICES_DIR))
+        self.ai_dir_edit.setToolTip("Dossier où enregistrer le fichier .wav de la voix créée")
+        btn_ai_dir = QPushButton("Parcourir…")
+        btn_ai_dir.clicked.connect(self._pick_ai_save_dir)
         self.btn_ai_save = QPushButton("Enregistrer dans mes voix")
         self.btn_ai_save.setObjectName("Primary")
         self.btn_ai_save.setEnabled(False)
@@ -339,7 +355,10 @@ class VoiceStudioDialog(Dialog):
         save_grid.addWidget(self.ai_name_edit, 0, 1)
         save_grid.addWidget(QLabel("Moteur :"), 0, 2)
         save_grid.addWidget(self.combo_ai_target, 0, 3)
-        save_grid.addWidget(self.btn_ai_save, 1, 0, 1, 4)
+        save_grid.addWidget(QLabel("Dossier :"), 1, 0)
+        save_grid.addWidget(self.ai_dir_edit, 1, 1, 1, 2)
+        save_grid.addWidget(btn_ai_dir, 1, 3)
+        save_grid.addWidget(self.btn_ai_save, 2, 0, 1, 4)
         layout.addWidget(save_box)
         layout.addStretch()
         return tab
@@ -380,6 +399,11 @@ class VoiceStudioDialog(Dialog):
         self.btn_ai_play.setEnabled(False)
         self.btn_ai_export.setEnabled(False)
         self.btn_ai_save.setEnabled(False)
+        self._set_ai_ready_highlight(False)
+        self.ai_progress.setValue(5)
+        self.ai_progress.setFormat("Création de la voix IA… %p %")
+        self.ai_progress.show()
+        self._ai_prog_timer.start()
         self.status_lbl.setText("Génération de la voix IA en cours (Qwen3-TTS VoiceDesign)…")
         worker = VoiceDesignWorker(text, instruct, language="French")
         worker.status.connect(self.status_lbl.setText)
@@ -388,17 +412,40 @@ class VoiceStudioDialog(Dialog):
         self._design_worker = worker
         worker.start()
 
+    def _tick_ai_progress(self) -> None:
+        val = self.ai_progress.value()
+        if val < 92:
+            step = 4 if val < 45 else (2 if val < 75 else 1)
+            self.ai_progress.setValue(min(92, val + step))
+
+    def _set_ai_ready_highlight(self, ready: bool) -> None:
+        style = (
+            "QPushButton { background-color: #16a34a; color: #ffffff; font-weight: 700; "
+            "border: 2px solid #4ade80; border-radius: 6px; padding: 6px 12px; }"
+            "QPushButton:hover { background-color: #15803d; }"
+        ) if ready else ""
+        self.btn_ai_play.setStyleSheet(style)
+        self.btn_ai_save.setStyleSheet(style)
+
     def _on_ai_design_ready(self, audio, sr: int) -> None:
+        self._ai_prog_timer.stop()
+        self.ai_progress.setValue(100)
+        self.ai_progress.setFormat("Voix prête ! 100 %")
+        self.ai_progress.show()
         self._design_audio = np.asarray(audio, dtype=np.float32)
         self._design_sr = int(sr)
         self.btn_ai_generate.setEnabled(True)
         self.btn_ai_play.setEnabled(True)
         self.btn_ai_export.setEnabled(True)
         self.btn_ai_save.setEnabled(True)
-        self.status_lbl.setText("Voix IA générée ! Cliquez sur « Écouter l'aperçu » ou « Enregistrer dans mes voix ».")
+        self._set_ai_ready_highlight(True)
+        self.status_lbl.setText("Voix IA prête (100 %) ! Cliquez sur « Écouter l'aperçu » ou « Enregistrer dans mes voix ».")
         self._play_ai_preview()
 
     def _on_ai_design_failed(self, msg: str) -> None:
+        self._ai_prog_timer.stop()
+        self.ai_progress.hide()
+        self._set_ai_ready_highlight(False)
         self.btn_ai_generate.setEnabled(True)
         self.status_lbl.setText(msg)
         QMessageBox.warning(self, "Création IA impossible", msg)
@@ -423,6 +470,14 @@ class VoiceStudioDialog(Dialog):
         sf.write(target, np.clip(cleaned, -1.0, 1.0), self._design_sr, subtype="PCM_16")
         self.status_lbl.setText(f"Audio WAV exporté : {target}")
 
+    def _pick_ai_save_dir(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choisir le dossier où enregistrer la voix IA",
+            self.ai_dir_edit.text().strip() or str(paths.RECORDED_VOICES_DIR),
+        )
+        if folder:
+            self.ai_dir_edit.setText(folder)
+
     def _save_ai_voice(self) -> None:
         if self._design_audio is None or len(self._design_audio) == 0:
             return
@@ -432,9 +487,10 @@ class VoiceStudioDialog(Dialog):
             self.ai_name_edit.setFocus()
             return
         import soundfile as sf
-        paths.RECORDED_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        save_dir = Path(self.ai_dir_edit.text().strip()) if self.ai_dir_edit.text().strip() else paths.RECORDED_VOICES_DIR
+        save_dir.mkdir(parents=True, exist_ok=True)
         slug = _safe_slug(name)
-        dest = paths.RECORDED_VOICES_DIR / f"{slug}.wav"
+        dest = save_dir / f"{slug}.wav"
         cleaned = trim_silence(self._design_audio, self._design_sr)
         sf.write(str(dest), np.clip(cleaned, -1.0, 1.0), self._design_sr, subtype="PCM_16")
 

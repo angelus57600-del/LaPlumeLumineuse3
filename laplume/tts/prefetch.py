@@ -25,7 +25,7 @@ from .voice_fx import VoiceTransform, postprocess_audio
 log = logging.getLogger(__name__)
 
 PREFETCH_AHEAD = 8        # segments prepared in advance for lightweight engines (Piper)
-PREFETCH_AHEAD_HEAVY = 2  # lighter buffer for heavy GPU/CPU neural engines (Kyutai/Pocket)
+PREFETCH_AHEAD_HEAVY = 3  # smooth buffer for heavy GPU/CPU neural engines (Qwen/Kyutai/Pocket)
 MAX_SILENT = 4            # consecutive failures before giving up
 
 

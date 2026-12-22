@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QComboBox, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QProgressBar, QPushButton, QWidget,
 )
 
@@ -169,6 +169,16 @@ class VoiceRecorderDialog(Dialog):
         meta2.addWidget(self.combo_engine, 1)
         self.body.addLayout(meta2)
 
+        dir_row = QHBoxLayout()
+        self.dir_edit = QLineEdit(str(paths.RECORDED_VOICES_DIR))
+        self.dir_edit.setToolTip("Dossier où enregistrer le fichier .wav de votre voix")
+        btn_dir = QPushButton("Parcourir…")
+        btn_dir.clicked.connect(self._pick_save_dir)
+        dir_row.addWidget(QLabel("Dossier :"))
+        dir_row.addWidget(self.dir_edit, 1)
+        dir_row.addWidget(btn_dir)
+        self.body.addLayout(dir_row)
+
         self.btn_save = QPushButton("Enregistrer cette voix")
         self.btn_save.setObjectName("Primary")
         self.btn_save.setEnabled(False)
@@ -277,6 +287,14 @@ class VoiceRecorderDialog(Dialog):
         )
         self._play_thread.start()
 
+    def _pick_save_dir(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choisir le dossier où enregistrer votre voix",
+            self.dir_edit.text().strip() or str(paths.RECORDED_VOICES_DIR),
+        )
+        if folder:
+            self.dir_edit.setText(folder)
+
     def _save_voice(self) -> None:
         if self._audio is None or len(self._audio) < RECORD_SR:
             QMessageBox.information(self, "Enregistrement trop court", "Enregistrez au moins quelques secondes de voix.")
@@ -288,9 +306,10 @@ class VoiceRecorderDialog(Dialog):
             return
         import soundfile as sf
 
-        paths.RECORDED_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        save_dir = Path(self.dir_edit.text().strip()) if self.dir_edit.text().strip() else paths.RECORDED_VOICES_DIR
+        save_dir.mkdir(parents=True, exist_ok=True)
         safe = _safe_name(name)
-        dest = paths.RECORDED_VOICES_DIR / f"{safe}.wav"
+        dest = save_dir / f"{safe}.wav"
         cleaned = trim_silence(self._audio, RECORD_SR)
         sf.write(str(dest), np.clip(cleaned, -1.0, 1.0), RECORD_SR, subtype="PCM_16")
 

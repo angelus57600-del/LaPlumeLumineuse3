@@ -253,8 +253,12 @@ class QwenDesign:
 
 
 class QwenClone(QwenDesign):
-    """Clone a WAV reference locally using Qwen Base speaker embeddings."""
+    """Clone a WAV reference locally using Qwen Base speaker embeddings (multi-voice cache in VRAM)."""
     MODEL_ID = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._prompts: dict[tuple[str, int], object] = {}
 
     def synth(self, req: dict) -> dict:
         from pathlib import Path
@@ -263,13 +267,14 @@ class QwenClone(QwenDesign):
         path = Path(req["voice"]["prompt"])
         key = (str(path), path.stat().st_mtime_ns)
         with torch.inference_mode():
-            if getattr(self, "_key", None) != key:
-                self._prompt = model.create_voice_clone_prompt(
+            prompt = self._prompts.get(key)
+            if prompt is None:
+                prompt = model.create_voice_clone_prompt(
                     ref_audio=str(path), x_vector_only_mode=True)
-                self._key = key
+                self._prompts[key] = prompt
             wavs, sr = model.generate_voice_clone(
                 text=req["text"], language=req.get("language", "French"),
-                voice_clone_prompt=self._prompt)
+                voice_clone_prompt=prompt)
         write_array(req["out"], wavs[0], int(sr))
         return {"sr": int(sr)}
 
