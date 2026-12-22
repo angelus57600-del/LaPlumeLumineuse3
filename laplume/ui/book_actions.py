@@ -92,7 +92,8 @@ class BookActions:
             meta["custom_characters"] = dialog.custom_characters()
             meta["narrator_fx"] = dialog.narrator_fx()
             meta["character_fx"] = dialog.character_fx()
-            self.window.config.save()
+            self.window.config.set("harmonize", dialog.harmonize())
+            self.window.settings_panel.set_values(self.window.config)
             self.window.reading.settings_changed()
 
     def summary(self, path: str) -> None:

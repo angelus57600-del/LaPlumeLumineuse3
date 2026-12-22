@@ -20,9 +20,8 @@ from PySide6.QtCore import QThread, Signal
 from laplume.core.segmentation import Segment
 from laplume.storage import paths
 
-from .base import EngineError, get_engine
+from .base import EngineError, SynthRequest, get_engine
 from .resolver import ReadingParams, VoiceResolver
-from .voice_fx import VoiceTransform, postprocess_audio
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +38,27 @@ def cache_key(voice_id: str, text: str, speed: float, pitch: str, emotion: str, 
     return (voice_id, text, round(speed, 2), pitch or "+0Hz", emotion or "")
 
 
+def segment_key(voice: dict, request: SynthRequest) -> tuple:
+    """Key of the *raw* voice recording of a passage.
+
+    Effects, humanization and volume are applied at playback, so changing them
+    never records the passage again. Re-recording a cloned voice under the same
+    name changes the key through the date of its reference file.
+    """
+    stamp = ""
+    reference = voice.get("speaker_wav")
+    if reference:
+        try:
+            stamp = f"ref:{os.stat(paths.from_portable(reference)).st_mtime_ns}"
+        except OSError:
+            pass
+    return cache_key(voice.get("base_voice_id") or voice["id"], request.text, request.speed,
+                     request.pitch, request.emotion, stamp)
+
+
 def _disk_name(key: tuple) -> str:
-    raw = "|".join(str(part) for part in key).encode("utf-8")
+    # "raw3": older files could hold the fallback voice under the name of the chosen one.
+    raw = ("raw3|" + "|".join(str(part) for part in key)).encode("utf-8")
     return hashlib.sha1(raw).hexdigest() + ".lpl"
 
 
@@ -202,8 +220,7 @@ class BookPreloader(QThread):
             if not voice or not engine or not engine.available():
                 return
             req = self.resolver.request_for(seg, self.params)
-            fx_tag = VoiceTransform.from_dict(req.voice_fx).cache_tag(req.humanize)
-            key = cache_key(voice["id"], req.text, req.speed, req.pitch, req.emotion, fx_tag)
+            key = segment_key(voice, req)
             if CACHE.has(key):
                 ready += 1
                 self.progress.emit(ready, total)
@@ -214,8 +231,6 @@ class BookPreloader(QThread):
             req.stop = self._stop
             try:
                 audio, sr = engine.synthesize(voice, req)
-                if len(audio) > 0:
-                    audio, sr = postprocess_audio(audio, sr, req.voice_fx, req.humanize, req.text)
                 if len(audio) > 0:          # always save completed audio, even if Play just started
                     CACHE.put(key, audio, sr)
                     ready += 1

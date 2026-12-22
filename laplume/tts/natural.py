@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from laplume.storage import paths
 
-from .base import EngineError, SynthRequest, register
+from .base import (Audio, EngineError, SynthRequest, decode_audio_file, register, remove_quietly,
+                   temp_audio_path)
 from .isolated import IsolatedEngine
 
 KYUTAI_VOICES = "unmute-prod-website"
@@ -12,10 +13,23 @@ KYUTAI_VOICES = "unmute-prod-website"
 def preferred_clone_index() -> int:
     """Prefer the installed GPU engine when Pocket only has standard voices."""
     from .isolated import env_ready, has_nvidia_gpu
-    weights = paths.HF_CACHE_DIR / "models--kyutai--pocket-tts"
-    if any(weights.glob("snapshots/*/languages/french/model.safetensors")):
+    if _pocket_can_clone():
         return 0
-    return int(env_ready("qwen") and has_nvidia_gpu())
+    # Pocket installed without its cloning files cannot be used: Qwen can still be installed on demand.
+    return int(has_nvidia_gpu() and (env_ready("qwen") or POCKET.available()))
+
+
+def _pocket_can_clone() -> bool:
+    weights = paths.HF_CACHE_DIR / "models--kyutai--pocket-tts"
+    return any(weights.glob("snapshots/*/languages/french/model.safetensors"))
+
+
+def clone_engines() -> list[tuple[str, str, str]]:
+    """Engines that can read with a recorded or AI-made voice: (name, label, why not usable or "")."""
+    from .isolated import has_nvidia_gpu
+    pocket = "" if _pocket_can_clone() or not POCKET.available() else "fichiers de clonage absents"
+    qwen = "" if has_nvidia_gpu() else "carte NVIDIA requise"
+    return [("pocket", "Pocket TTS (processeur)", pocket), ("qwen_clone", "Qwen3-TTS Base (NVIDIA)", qwen)]
 
 
 class PocketEngine(IsolatedEngine):
@@ -91,12 +105,27 @@ class QwenCloneEngine(IsolatedEngine):
     heavy = True
     slow = True
     max_chars = 260
+    batch_size = 8               # measured: 4 passages take about as long as one
 
     def payload(self, voice: dict, request: SynthRequest) -> dict:
         reference = voice.get("speaker_wav") or voice.get("prompt")
         if not reference:
             raise EngineError("Enregistrement de référence manquant.")
         return {"voice": {"prompt": paths.from_portable(reference)}, "language": "French"}
+
+    def synthesize_batch(self, jobs: list[tuple[dict, SynthRequest]]) -> list[Audio]:
+        """Read several passages in one go; voices may differ."""
+        if not self.available():
+            raise EngineError(self.unavailable_reason())
+        outs = [temp_audio_path(".wav") for _ in jobs]
+        try:
+            items = [{"text": request.text, "out": out, "voice": self.payload(voice, request)["voice"]}
+                     for (voice, request), out in zip(jobs, outs)]
+            self.client.request({"op": "synth_batch", "language": "French", "items": items})
+            return [self._finish(*decode_audio_file(out), request) for (_voice, request), out in zip(jobs, outs)]
+        finally:
+            for out in outs:
+                remove_quietly(out)
 
 
 QWEN_CLONE = register(QwenCloneEngine())

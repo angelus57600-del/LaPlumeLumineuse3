@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtCore import QThread, Signal
 
 from .base import EngineError, SynthRequest, finish_audio, get_engine
+from .emergency import register
 from .player import AudioPlayer, current_output_name
 from .voice_fx import postprocess_audio
 
@@ -18,6 +19,30 @@ TEST_SENTENCE = (
     "Es-tu certain que cette carte mène vraiment jusqu'à la tour de verre ? "
     "Regarde ce symbole gravé dans la pierre : l'aventure ne fait que commencer !"
 )
+
+
+_RETIRED: set[QThread] = set()
+
+
+def retire(worker: "VoiceTestWorker | None") -> None:
+    """Cancel a test nobody listens to any more.
+
+    A slow engine only notices once its passage is finished: the thread stays
+    referenced until then (destroying a running QThread crashes the program).
+    """
+    if worker is None:
+        return
+    for signal in (worker.done, worker.failed, worker.status):
+        try:
+            signal.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+    worker.cancel()
+    if worker.isRunning() and not worker.wait(300):
+        _RETIRED.add(worker)
+        worker.finished.connect(lambda: _RETIRED.discard(worker))
+        if worker.isFinished():
+            _RETIRED.discard(worker)
 
 
 class VoiceTestWorker(QThread):
@@ -30,7 +55,8 @@ class VoiceTestWorker(QThread):
     def __init__(self, voice: dict, speed: float = 1.0, volume: float = 0.95,
                  text: str | None = None, voice_fx: dict | None = None,
                  humanize: str = "off", loop: bool = False,
-                 fx_provider: Callable[[], tuple[dict | None, str]] | None = None) -> None:
+                 fx_provider: Callable[[], tuple[dict | None, str]] | None = None,
+                 harmonize: bool = False) -> None:
         super().__init__()
         self.voice = voice
         self.speed = float(speed)
@@ -39,11 +65,13 @@ class VoiceTestWorker(QThread):
         self.voice_fx = voice_fx if voice_fx is not None else voice.get("studio_fx")
         self.humanize = humanize or "off"
         self.loop = bool(loop)
+        self.harmonize = bool(harmonize)
         self._fx_provider = fx_provider
         self._fx_lock = threading.Lock()
         self._stop = threading.Event()
         self._reapply = threading.Event()
         self._player = AudioPlayer()
+        register(self)
 
     def update_fx(self, voice_fx: dict | None, humanize: str | None = None) -> None:
         """Update post-processing parameters and immediately switch mid-playback."""
@@ -112,7 +140,7 @@ class VoiceTestWorker(QThread):
 
     def _render(self, raw, sr):
         fx, humanize = self._current_fx()
-        audio, _ = postprocess_audio(raw.copy(), sr, fx, humanize, self.text)
+        audio, _ = postprocess_audio(raw.copy(), sr, fx, humanize, self.text, self.harmonize)
         if not len(audio):
             raise EngineError("La synthèse n’a produit aucun son.")
         return finish_audio(audio, self.volume).reshape(-1)

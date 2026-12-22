@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Protocol
 
 import numpy as np
+
+from .base import EngineError
+from .emergency import register
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +91,7 @@ class AudioPlayer:
         self._stream_sr = 0
         self._stream_dev: int | None = None
         self._lock = threading.Lock()
+        register(self)
 
     def _ensure_stream(self, sample_rate: int):
         import sounddevice as sd
@@ -112,19 +117,27 @@ class AudioPlayer:
         data = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1, 1)
         total = len(data)
         block = max(256, int(sample_rate * self.BLOCK_SECONDS))
-        try:
-            stream = self._ensure_stream(sample_rate)
-            for start in range(0, total, block):
+        start, failures = 0, 0
+        while start < total:
+            if self._stop.is_set():
+                self.close()
+                return start / total
+            try:
+                self._ensure_stream(sample_rate).write(data[start:start + block])
+                start += block
+                failures = 0
+            except Exception as exc:
+                self.close()
                 if self._stop.is_set():
-                    self.close()
                     return start / total
-                stream.write(data[start:start + block])
-            return 1.0
-        except Exception as exc:
-            if not self._stop.is_set():
-                log.warning("Lecture audio impossible : %s", exc)
-            self.close()
-            return 0.0 if self._stop.is_set() else 1.0
+                # Reopen the output and carry on: skipping the clip would race through the book in silence.
+                failures += 1
+                log.warning("Lecture audio impossible (essai %d) : %s", failures, exc)
+                if failures >= 3:
+                    raise EngineError("La sortie audio ne répond pas. Vérifiez le casque ou les haut-parleurs, "
+                                      "puis relancez la lecture.") from exc
+                time.sleep(0.3)
+        return 1.0
 
     def stop(self) -> None:
         """Interrupt the current clip immediately."""

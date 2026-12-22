@@ -43,7 +43,7 @@ class ExportProgressDialog(Dialog):
     def __init__(self, parent: QWidget | None) -> None:
         super().__init__(parent, "Export audio en cours", "Vous pouvez annuler à tout moment.")
         self.bar = QProgressBar()
-        self.bar.setObjectName("Big")
+        self.bar.setObjectName("Loading")
         self.body.addWidget(self.bar)
         self.label = QLabel("Préparation…")
         self.label.setObjectName("Muted")

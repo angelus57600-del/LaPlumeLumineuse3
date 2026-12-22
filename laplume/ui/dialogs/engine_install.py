@@ -26,7 +26,7 @@ class EngineInstallDialog(Dialog):
                          "votre connexion. Vous pouvez annuler à tout moment.", width=620)
         self.engine = engine
         self.progress = QProgressBar()
-        self.progress.setObjectName("Big")
+        self.progress.setObjectName("Loading")
         self.progress.setRange(0, 0)
         self.body.addWidget(self.progress)
         self.step = QLabel("Préparation…")

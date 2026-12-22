@@ -280,6 +280,9 @@ QPushButton#Primary {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:
     color: {t['accent_text']}; border: none; font-weight: 600; }}
 QPushButton#Primary:hover {{ background: {accent_light}; }}
 QPushButton#Danger {{ color: {t['error']}; }}
+QPushButton#Emergency, QToolButton#Emergency {{ background: #C62828; color: #FFFFFF; border: 1px solid #EF5350; font-weight: 700; }}
+QPushButton#Emergency:hover, QToolButton#Emergency:hover {{ background: #E53935; }}
+QPushButton#Emergency:focus, QToolButton#Emergency:focus {{ border: 2px solid {t['text']}; }}
 QToolButton#VoicePill {{ background: {t['surface_alt']}; border: 1px solid {t['border']};
     border-radius: {BUTTON_HEIGHT // 2}px; padding: 0 {SPACE['m']}px; font-weight: 500; }}
 QToolButton#VoicePill:hover {{ background: {hover}; border-color: {t['accent']}; }}
@@ -308,6 +311,11 @@ QComboBox QAbstractItemView {{ background: {t['surface']}; border: 1px solid {t[
 QListWidget {{ background: transparent; border: none; outline: none; }}
 QListWidget::item {{ border: none; padding: 0; margin: 0 0 3px 0; }}
 QListWidget::item:selected {{ background: transparent; }}
+QListWidget#HelpTopics::item {{ padding: 5px {SPACE['m']}px; border-radius: 6px; color: {t['text']}; }}
+QListWidget#HelpTopics::item:hover {{ background: {hover}; }}
+QListWidget#HelpTopics::item:selected {{ background: {pressed}; }}
+QTextBrowser {{ background: {t['bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: {RADIUS}px;
+    padding: {SPACE['m']}px; }}
 QFrame#BookRow {{ background: transparent; border: none; border-left: 3px solid transparent; border-radius: {RADIUS}px; }}
 QFrame#BookRow:hover {{ background: {hover}; }}
 QFrame#BookRow[selected="true"] {{ background: {with_alpha(t['accent'], 0.22)}; border-left: 3px solid {t['accent']}; }}
@@ -317,6 +325,9 @@ QTextEdit#Reader {{ background: {t['surface']}; border: none; color: {t['text']}
 QProgressBar {{ background: {t['surface_alt']}; border: none; border-radius: 3px; max-height: 5px; }}
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent']}, stop:1 {accent_light});
     border-radius: 3px; }}
+QProgressBar#Loading {{ min-height: 24px; max-height: 24px; border: 1px solid {t['border']}; border-radius: 8px;
+    text-align: center; color: {t['text']}; font-weight: 600; }}
+QProgressBar#Loading::chunk {{ background: #80{t['accent'].lstrip('#')}; border-radius: 7px; }}
 QProgressBar#Big {{ max-height: 10px; border-radius: 5px; }}
 QSlider::groove:horizontal {{ height: 6px; background: {t['surface_alt']}; border-radius: 3px; }}
 QSlider::sub-page:horizontal {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent_dark}, stop:1 {t['accent']});

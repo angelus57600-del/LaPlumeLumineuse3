@@ -1,7 +1,7 @@
 """« Gérer les voix » : my voices, adding Piper voices, sharing."""
 from __future__ import annotations
 
-from laplume.tts.natural import preferred_clone_index
+from laplume.ui.widgets.clone_engine_combo import ask_clone_engine
 
 import re
 import shutil
@@ -35,6 +35,9 @@ def _safe_name(name: str) -> str:
 
 class VoiceManagerDialog(Dialog):
     """Lists custom voices and offers every way to add one."""
+
+    PLAYS_VOICES = True
+    HELP_TOPIC = "voix"
 
     voices_changed = Signal()
 
@@ -200,13 +203,9 @@ class VoiceManagerDialog(Dialog):
         )
         if not audio_path:
             return
-        engine_label, ok = QInputDialog.getItem(
-            self, "Moteur de clonage local", "Moteur hors ligne :",
-            ["Pocket TTS (processeur)", "Qwen3-TTS Base (NVIDIA)"], preferred_clone_index(), False,
-        )
-        if not ok:
+        engine = ask_clone_engine(self)
+        if not engine:
             return
-        engine = "pocket" if engine_label.startswith("Pocket") else "qwen_clone"
         name = self._ask("Importer un extrait vocal", "Nom de la voix (ex. Ma voix, Enfant…) :", Path(audio_path).stem)
         if not name:
             return

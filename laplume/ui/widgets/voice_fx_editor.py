@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QMessageBox, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
-from laplume.tts.voice_fx import CUSTOM_PRESET_LABEL, VOICE_PRESETS, VoiceTransform
+from laplume.tts.voice_fx import CUSTOM_PRESET_LABEL, VOICE_PRESETS, VOLUME_RANGE, VoiceTransform
 
 
 def _compact_combo(combo: QComboBox) -> QComboBox:
@@ -30,6 +30,7 @@ class VoiceFxEditor(QWidget):
                  show_profiles: bool = True, two_columns: bool = False) -> None:
         super().__init__(parent)
         self._updating = False
+        self._fx = VoiceTransform()        # also holds the effects without a slider here (reverb, breath…)
         self._profiles: list[dict] = []
 
         layout = QVBoxLayout(self)
@@ -48,7 +49,8 @@ class VoiceFxEditor(QWidget):
         self.btn_rename_profile.clicked.connect(self._ask_rename_profile)
         self.btn_delete_profile = QPushButton("✕")
         self.btn_delete_profile.setToolTip("Supprimer le profil de voix sélectionné")
-        self.btn_delete_profile.setFixedWidth(30)
+        self.btn_delete_profile.setFixedWidth(36)
+        self.btn_delete_profile.setStyleSheet("padding: 0;")      # the theme padding hid the cross
         self.btn_delete_profile.clicked.connect(self._ask_delete_profile)
 
         if show_profiles:
@@ -96,8 +98,8 @@ class VoiceFxEditor(QWidget):
             "Expressivité de l'intonation (0,50 = posée/calme, 1,50 = très expressive)")
         self.slider_speed, self.lbl_speed = self._make_slider(60, 160, 100, "1.00×",
             "Vitesse de parole sans modifier la hauteur (0,60× à 1,60×)")
-        self.slider_volume, self.lbl_volume = self._make_slider(50, 150, 100, "100 %",
-            "Volume relatif de cette voix (50 % à 150 %)")
+        self.slider_volume, self.lbl_volume = self._make_slider(*VOLUME_RANGE, 100, "100 %",
+            "Volume relatif de cette voix (10 % à 200 %)")
         self.slider_bass, self.lbl_bass = self._make_slider(-20, 20, 0, "0.0 dB",
             "Graves / chaleur de la voix (-10 à +10 dB)")
         self.slider_treble, self.lbl_treble = self._make_slider(-20, 20, 0, "0.0 dB",
@@ -208,7 +210,7 @@ class VoiceFxEditor(QWidget):
             self.delete_profile_requested.emit(prof["id"])
 
     def value(self) -> dict[str, float | int]:
-        return VoiceTransform(
+        return VoiceTransform(**{**self._fx.to_dict(), **dict(
             pitch_semitones=self.slider_pitch.value() / 10.0,
             formant_ratio=self.slider_formant.value() / 100.0,
             speed=self.slider_speed.value() / 100.0,
@@ -217,10 +219,11 @@ class VoiceFxEditor(QWidget):
             bass_db=self.slider_bass.value() / 2.0,
             treble_db=self.slider_treble.value() / 2.0,
             pause_scale=self.slider_pause.value() / 100.0,
-        ).to_dict()
+        )}).to_dict()
 
     def set_value(self, fx: dict | VoiceTransform | None, emit: bool = False) -> None:
         tr = VoiceTransform.from_dict(fx)
+        self._fx = tr
         self._updating = True
         try:
             self.slider_pitch.setValue(int(round(tr.pitch_semitones * 10.0)))
@@ -249,7 +252,7 @@ class VoiceFxEditor(QWidget):
         self.lbl_bass.setText(f"{tr.bass_db:+.1f} dB" if tr.bass_db else "0.0 dB")
         self.lbl_treble.setText(f"{tr.treble_db:+.1f} dB" if tr.treble_db else "0.0 dB")
         self.lbl_pause.setText(f"{tr.pause_scale:.2f}×")
-        preset = tr.preset_name()
+        preset = VoiceTransform.from_dict({**tr.to_dict(), "volume_pct": 100}).preset_name()
         idx = self.combo_preset.findData(preset)
         if idx >= 0 and self.combo_preset.currentIndex() != idx:
             self.combo_preset.blockSignals(True)
@@ -262,7 +265,9 @@ class VoiceFxEditor(QWidget):
         preset = self.combo_preset.currentData()
         if not preset or preset == CUSTOM_PRESET_LABEL:
             return
-        self.set_value(VoiceTransform.from_preset(preset), emit=True)
+        fx = VoiceTransform.from_preset(preset)
+        fx.volume_pct = self.slider_volume.value()    # an effect does not change the chosen volume
+        self.set_value(fx, emit=True)
 
     def _on_slider_changed(self, _val: int) -> None:
         if self._updating:

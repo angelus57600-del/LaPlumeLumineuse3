@@ -3,11 +3,15 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout, QWidget
 
+from laplume.tts.emergency import stop_everything
 from laplume.ui import theme
 
 
 class Dialog(QDialog):
     """Dialog with the standard margins, a title and a description."""
+
+    PLAYS_VOICES = False         # True: an emergency stop button is added next to the others
+    HELP_TOPIC = ""              # page of the help opened by the « Aide » button
 
     def __init__(self, parent: QWidget | None, title: str, description: str = "", width: int = 520) -> None:
         super().__init__(parent)
@@ -43,5 +47,17 @@ class Dialog(QDialog):
             btn = box.button(kind)
             if btn:
                 btn.setText(text)
+        if self.HELP_TOPIC:
+            box.addButton("Aide", QDialogButtonBox.HelpRole).clicked.connect(self._open_help)
+        if self.PLAYS_VOICES:
+            stop = box.addButton("Arrêt d'urgence (F12)", QDialogButtonBox.ResetRole)
+            stop.setObjectName("Emergency")
+            stop.setAutoDefault(False)
+            stop.setToolTip("Couper immédiatement toutes les voix")
+            stop.clicked.connect(stop_everything)
         self.body.addWidget(box)
         return box
+
+    def _open_help(self) -> None:
+        from .help_dialog import HelpDialog
+        HelpDialog(self, topic=self.HELP_TOPIC).exec()

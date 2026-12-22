@@ -15,7 +15,7 @@ from laplume.core.segmentation import NARRATOR, Segment, detect_speaker_gender, 
 
 from .base import SynthRequest
 from .catalog import VoiceCatalog
-from .voice_fx import VoiceTransform
+from .voice_fx import VoiceTransform, combine_fx
 
 
 @dataclass
@@ -27,6 +27,7 @@ class ReadingParams:
     emotion_mode: bool = True
     cinematic_mode: bool = False
     language: str = "fr"
+    harmonize: bool = False
 
 
 class VoiceResolver:
@@ -158,12 +159,8 @@ class VoiceResolver:
                 cand = VoiceTransform.from_dict(raw_fx)
                 if not cand.is_neutral():
                     override = cand
-        if override is not None:
-            return override
-        voice = self.voice_for(seg)
-        if voice and voice.get("studio_fx"):
-            return VoiceTransform.from_dict(voice["studio_fx"])
-        return VoiceTransform()
+        voice = self.voice_for(seg) or {}
+        return combine_fx(voice.get("studio_fx"), override)
 
     def request_for(self, seg: Segment, params: ReadingParams) -> SynthRequest:
         """Build the synthesis request: speed/pitch from emotion and cinema mode.
@@ -179,7 +176,7 @@ class VoiceResolver:
             speed *= multiplier
             if emotion == "chuchotement":
                 volume *= 0.78
-            elif emotion == "colère":
+            elif emotion == "colère" and not params.harmonize:
                 volume = min(1.5, volume * 1.12)
         if params.cinematic_mode and ("!" in spoken_text or "…" in spoken_text or "..." in spoken_text):
             speed *= 0.95
@@ -187,7 +184,7 @@ class VoiceResolver:
         return SynthRequest(text=spoken_text, speed=speed, volume=volume, pitch=pitch,
                             emotion=emotion if params.emotion_mode else "", language=params.language,
                             voice_fx=None if fx.is_neutral() else fx.to_dict(),
-                            humanize=self.humanize)
+                            humanize=self.humanize, harmonize=params.harmonize)
 
     def cinematic_pause(self, seg: Segment, params: ReadingParams) -> float:
         """Pause after a segment, scaled by cinematic mode and per-voice pause_scale."""

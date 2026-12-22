@@ -1,19 +1,18 @@
 """« Studio Vocal » : full voice creation and modification studio with sliders, presets & custom voices."""
 from __future__ import annotations
 
-from laplume.tts.natural import preferred_clone_index
-
+import random
 import re
-import shutil
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialogButtonBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
+    QCheckBox, QComboBox, QDialogButtonBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from laplume.storage import paths
@@ -22,12 +21,15 @@ from laplume.tts.base import trim_silence
 from laplume.tts.catalog import VoiceCatalog
 from laplume.tts.player import AudioPlayer
 from laplume.tts.voice_design import (
-    QWEN_DESIGN_ENGINE, VoiceDesignWorker, build_voice_description,
+    QWEN_DESIGN_ENGINE, VOICE_AGES, VOICE_MOODS, VOICE_TEXTURES, VOICE_TONES, VOICE_TYPES,
+    VoiceDesignWorker, build_voice_description, build_voice_prompt,
 )
 from laplume.tts.voice_fx import (
-    CUSTOM_PRESET_LABEL, SPECIAL_FILTERS, STUDIO_PRESETS, VoiceTransform,
+    CUSTOM_PRESET_LABEL, SPECIAL_FILTERS, STUDIO_PRESETS, VOLUME_RANGE, VoiceTransform,
 )
-from laplume.tts.voice_test import TEST_SENTENCE, VoiceTestWorker
+from laplume.tts.voice_test import TEST_SENTENCE, VoiceTestWorker, retire
+
+from laplume.ui.widgets.clone_engine_combo import CloneEngineCombo, ask_clone_engine
 
 from .base import Dialog
 from .engine_install import EngineInstallDialog
@@ -55,6 +57,9 @@ def _safe_slug(name: str) -> str:
 class VoiceStudioDialog(Dialog):
     """Complete Studio Vocal dialog: modify any voice with 3 slider categories and save new voices."""
 
+    PLAYS_VOICES = True
+    HELP_TOPIC = "creer"
+
     voices_changed = Signal()
 
     def __init__(self, parent: QWidget | None, config: Config, catalog: VoiceCatalog,
@@ -74,6 +79,9 @@ class VoiceStudioDialog(Dialog):
         self._design_worker: VoiceDesignWorker | None = None
         self._design_audio: np.ndarray | None = None
         self._design_sr: int = 24000
+        self._designs: list = []
+        self._design_info: dict = {}
+        self._auto_description = ""
         self._design_player = AudioPlayer()
         self._fx_debounce = QTimer(self)
         self._fx_debounce.setSingleShot(True)
@@ -85,12 +93,13 @@ class VoiceStudioDialog(Dialog):
 
         # ── Tab 1 : Modifier / Cloner une voix ───────────────────────────────
         tab_mod = QWidget()
+        tab_mod.setObjectName("TabInner")
         mod_layout = QVBoxLayout(tab_mod)
         mod_layout.setContentsMargins(6, 8, 6, 6)
         mod_layout.setSpacing(8)
 
         # ── 1. Saved Studio voices + Base voice selection ────────────────────
-        top_box = QGroupBox("Voix de base & Voix personnalisées")
+        top_box = QGroupBox("Voix de base && Voix personnalisées")
         top_grid = QGridLayout(top_box)
         top_grid.setHorizontalSpacing(8)
         top_grid.setVerticalSpacing(6)
@@ -112,8 +121,8 @@ class VoiceStudioDialog(Dialog):
         self.combo_base = QComboBox()
         self.combo_base.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         top_grid.setColumnStretch(1, 1)
-        btn_record_mic = QPushButton("Enregistrer au micro…")
-        btn_record_mic.setToolTip("Enregistrer 15–30 s de votre voix au micro pour Pocket TTS / Qwen3-TTS Base")
+        btn_record_mic = QPushButton("Enregistrer (micro / PC)…")
+        btn_record_mic.setToolTip("Enregistrer 15–30 s de voix depuis un micro ou le son du PC (Discord, navigateur…) pour Pocket TTS / Qwen3-TTS Base")
         btn_record_mic.clicked.connect(self._record_from_mic)
         btn_import_audio = QPushButton("Importer .wav / .mp3…")
         btn_import_audio.setToolTip("Importer un fichier .wav ou .mp3 pour clonage local (Pocket TTS / Qwen3-TTS Base)")
@@ -133,14 +142,25 @@ class VoiceStudioDialog(Dialog):
         btn_reset.setToolTip("Remettre tous les curseurs sur Normal")
         btn_reset.clicked.connect(self.reset_sliders)
 
-        top_grid.addWidget(QLabel("Préréglage rapide :"), 2, 0)
-        top_grid.addWidget(self.combo_preset, 2, 1, 1, 2)
-        top_grid.addWidget(btn_reset, 2, 3)
+        self.combo_read_engine = CloneEngineCombo()
+        self.combo_read_engine.activated.connect(self._change_read_engine)
+        self.lbl_read_engine = QLabel("")
+        self.lbl_read_engine.setObjectName("Muted")
+        self.lbl_read_engine.setWordWrap(True)
+        self.combo_base.currentIndexChanged.connect(self._sync_read_engine)
+        top_grid.addWidget(QLabel("Moteur de lecture :"), 2, 0)
+        top_grid.addWidget(self.combo_read_engine, 2, 1)
+        top_grid.addWidget(self.lbl_read_engine, 2, 2, 1, 2)
+
+        top_grid.addWidget(QLabel("Préréglage rapide :"), 3, 0)
+        top_grid.addWidget(self.combo_preset, 3, 1, 1, 2)
+        top_grid.addWidget(btn_reset, 3, 3)
 
         mod_layout.addWidget(top_box)
 
         # ── 2. Scrollable 3-category slider panels ───────────────────────────
         scroll_inner = QWidget()
+        scroll_inner.setObjectName("TabInner")
         scroll_layout = QVBoxLayout(scroll_inner)
         scroll_layout.setContentsMargins(0, 0, 4, 0)
         scroll_layout.setSpacing(10)
@@ -160,10 +180,13 @@ class VoiceStudioDialog(Dialog):
         self.sl_expr, self.lb_expr = self._add_slider(
             grid_id, 3, "Expressivité (Intonation)", 50, 150, 100, "1.00",
             "0.50 (calme / monotone) à 1.50 (très expressif / dynamique). Double-clic = 1.00.")
+        self.sl_volume, self.lb_volume = self._add_slider(
+            grid_id, 4, "Volume de la voix", *VOLUME_RANGE, 100, "100 %",
+            "Volume de cette voix par rapport aux autres (10 % à 200 %). Double-clic = 100 %.")
         scroll_layout.addWidget(grp_id)
 
         # Category B: Texture & Couleur sonore
-        grp_tex = QGroupBox("B. Texture & Couleur sonore")
+        grp_tex = QGroupBox("B. Texture && Couleur sonore")
         grid_tex = QGridLayout(grp_tex)
         self.sl_bass, self.lb_bass = self._add_slider(
             grid_tex, 0, "Chaleur (Basses)", -20, 20, 0, "0.0 dB",
@@ -180,7 +203,7 @@ class VoiceStudioDialog(Dialog):
         scroll_layout.addWidget(grp_tex)
 
         # Category C: Espace & Effets spéciaux
-        grp_fx = QGroupBox("C. Espace & Effets spéciaux")
+        grp_fx = QGroupBox("C. Espace && Effets spéciaux")
         grid_fx = QGridLayout(grp_fx)
         self.sl_reverb, self.lb_reverb = self._add_slider(
             grid_fx, 0, "Réverbération (Espace)", 0, 100, 0, "0 %",
@@ -247,6 +270,17 @@ class VoiceStudioDialog(Dialog):
         available = self.screen().availableGeometry()
         self.resize(min(950, int(available.width() * .96)), min(840, int(available.height() * .92)))
 
+        # Outside the scrolling tabs, so that it can always be seen.
+        self.progress = QProgressBar()
+        self.progress.setObjectName("Loading")
+        self.progress.setRange(0, 100)
+        self.progress.hide()
+        self.body.addWidget(self.progress)
+        self._progress_label, self._progress_start, self._progress_expected = "", 0.0, 30.0
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(200)
+        self._progress_timer.timeout.connect(self._tick_progress)
+
         self.status_lbl = QLabel("")
         self.status_lbl.setWordWrap(True)
         self.status_lbl.setObjectName("Muted")
@@ -260,14 +294,15 @@ class VoiceStudioDialog(Dialog):
     # ── Tab 2 : Créer une voix par description IA (Qwen3-TTS VoiceDesign) ────
     def _build_ai_design_tab(self) -> QWidget:
         tab = QWidget()
+        tab.setObjectName("TabInner")
         layout = QVBoxLayout(tab)
         layout.setContentsMargins(8, 10, 8, 8)
         layout.setSpacing(10)
 
         info = QLabel(
-            "Créez une voix 100 % originale et locale à partir d'une description en français "
-            "(moteur Qwen3-TTS VoiceDesign sur votre carte graphique NVIDIA), puis utilisez-la "
-            "directement avec Pocket TTS ou Qwen3-TTS Base."
+            "1. Qwen3-TTS VoiceDesign crée un échantillon de voix à partir de votre description.  "
+            "2. Vous l'enregistrez, puis le moteur de lecture choisi en bas imite cet échantillon "
+            "pour lire vos livres."
         )
         info.setWordWrap(True)
         info.setObjectName("Muted")
@@ -277,12 +312,16 @@ class VoiceStudioDialog(Dialog):
         sel_box = QGroupBox("Caractéristiques rapides")
         sel_grid = QGridLayout(sel_box)
         self.combo_ai_type = QComboBox()
-        self.combo_ai_type.addItems(["Masculine", "Féminine", "Neutre / Enfant"])
+        self.combo_ai_type.addItems(list(VOICE_TYPES))
         self.combo_ai_age = QComboBox()
-        self.combo_ai_age.addItems(["Adulte", "Jeune adulte", "Adolescent", "Enfant", "Senior / Âgé"])
+        self.combo_ai_age.addItems(list(VOICE_AGES))
         self.combo_ai_tone = QComboBox()
-        self.combo_ai_tone.addItems(["Naturelle", "Grave", "Très grave", "Claire", "Aiguë"])
-        for cb in (self.combo_ai_type, self.combo_ai_age, self.combo_ai_tone):
+        self.combo_ai_tone.addItems(list(VOICE_TONES))
+        self.combo_ai_texture = QComboBox()
+        self.combo_ai_texture.addItems(list(VOICE_TEXTURES))
+        self.combo_ai_mood = QComboBox()
+        self.combo_ai_mood.addItems(list(VOICE_MOODS))
+        for cb in self._ai_selectors():
             cb.currentIndexChanged.connect(self._sync_ai_description)
 
         sel_grid.addWidget(QLabel("Type de voix :"), 0, 0)
@@ -291,9 +330,13 @@ class VoiceStudioDialog(Dialog):
         sel_grid.addWidget(self.combo_ai_age, 0, 3)
         sel_grid.addWidget(QLabel("Tonalité :"), 0, 4)
         sel_grid.addWidget(self.combo_ai_tone, 0, 5)
+        sel_grid.addWidget(QLabel("Timbre :"), 1, 0)
+        sel_grid.addWidget(self.combo_ai_texture, 1, 1)
+        sel_grid.addWidget(QLabel("Caractère :"), 1, 2)
+        sel_grid.addWidget(self.combo_ai_mood, 1, 3)
         layout.addWidget(sel_box)
 
-        layout.addWidget(QLabel("Description de la voix (modifiable librement) :"))
+        layout.addWidget(QLabel("Description (vos ajouts complètent les choix ci-dessus ; type « Libre » : seul ce texte compte) :"))
         self.ai_desc_edit = QPlainTextEdit()
         self.ai_desc_edit.setMaximumHeight(80)
         layout.addWidget(self.ai_desc_edit)
@@ -307,6 +350,29 @@ class VoiceStudioDialog(Dialog):
         )
         self.ai_text_edit.setMaximumHeight(85)
         layout.addWidget(self.ai_text_edit)
+
+        seed_row = QHBoxLayout()
+        self.spin_variants = QSpinBox()
+        self.spin_variants.setRange(1, 4)
+        self.spin_variants.setValue(3)
+        self.spin_variants.setToolTip("Nombre de voix différentes créées en une fois avec la même description")
+        self.spin_seed = QSpinBox()
+        self.spin_seed.setRange(0, 999_999)
+        self.spin_seed.setValue(random.randrange(1_000_000))
+        self.spin_seed.setToolTip("Même graine, même description et même nombre de variantes : mêmes voix")
+        self.chk_new_seed = QCheckBox("Nouvelle graine à chaque création")
+        self.chk_new_seed.setChecked(True)
+        self.combo_variant = QComboBox()
+        self.combo_variant.setMinimumWidth(130)
+        self.combo_variant.setEnabled(False)
+        self.combo_variant.activated.connect(self._choose_variant)
+        for widget in (QLabel("Variantes :"), self.spin_variants, QLabel("Graine :"), self.spin_seed,
+                       self.chk_new_seed):
+            seed_row.addWidget(widget)
+        seed_row.addStretch()
+        seed_row.addWidget(QLabel("Voix choisie :"))
+        seed_row.addWidget(self.combo_variant)
+        layout.addLayout(seed_row)
 
         gen_row = QHBoxLayout()
         self.btn_ai_generate = QPushButton("Générer la voix IA")
@@ -323,26 +389,11 @@ class VoiceStudioDialog(Dialog):
         gen_row.addWidget(self.btn_ai_export)
         layout.addLayout(gen_row)
 
-        self.ai_progress = QProgressBar()
-        self.ai_progress.setRange(0, 100)
-        self.ai_progress.setValue(0)
-        self.ai_progress.setFormat("Création de la voix : %p %")
-        self.ai_progress.setFixedHeight(18)
-        self.ai_progress.hide()
-        layout.addWidget(self.ai_progress)
-
-        self._ai_prog_timer = QTimer(self)
-        self._ai_prog_timer.setInterval(350)
-        self._ai_prog_timer.timeout.connect(self._tick_ai_progress)
-
         save_box = QGroupBox("Enregistrer la voix générée dans La Plume Lumineuse")
         save_grid = QGridLayout(save_box)
         self.ai_name_edit = QLineEdit()
         self.ai_name_edit.setPlaceholderText("Nom de la voix (ex. Narrateur Chaleureux, Ado Kael)…")
-        self.combo_ai_target = QComboBox()
-        self.combo_ai_target.addItem("Pocket TTS (accès clonage requis)", "pocket")
-        self.combo_ai_target.addItem("Qwen3-TTS Base (NVIDIA)", "qwen_clone")
-        self.combo_ai_target.setCurrentIndex(preferred_clone_index())
+        self.combo_ai_target = CloneEngineCombo()
         self.ai_dir_edit = QLineEdit(str(paths.RECORDED_VOICES_DIR))
         self.ai_dir_edit.setToolTip("Dossier où enregistrer le fichier .wav de la voix créée")
         btn_ai_dir = QPushButton("Parcourir…")
@@ -353,7 +404,7 @@ class VoiceStudioDialog(Dialog):
         self.btn_ai_save.clicked.connect(self._save_ai_voice)
         save_grid.addWidget(QLabel("Nom :"), 0, 0)
         save_grid.addWidget(self.ai_name_edit, 0, 1)
-        save_grid.addWidget(QLabel("Moteur :"), 0, 2)
+        save_grid.addWidget(QLabel("Moteur de lecture :"), 0, 2)
         save_grid.addWidget(self.combo_ai_target, 0, 3)
         save_grid.addWidget(QLabel("Dossier :"), 1, 0)
         save_grid.addWidget(self.ai_dir_edit, 1, 1, 1, 2)
@@ -363,13 +414,16 @@ class VoiceStudioDialog(Dialog):
         layout.addStretch()
         return tab
 
+    def _ai_selectors(self) -> tuple[QComboBox, ...]:
+        return (self.combo_ai_type, self.combo_ai_age, self.combo_ai_tone, self.combo_ai_texture,
+                self.combo_ai_mood)
+
     def _sync_ai_description(self) -> None:
-        desc = build_voice_description(
-            self.combo_ai_type.currentText(),
-            self.combo_ai_age.currentText(),
-            self.combo_ai_tone.currentText(),
-        )
-        self.ai_desc_edit.setPlainText(desc)
+        """Follow the choices, unless the user wrote a description of their own."""
+        if self.ai_desc_edit.toPlainText().strip() not in ("", self._auto_description):
+            return
+        self._auto_description = build_voice_description(*(cb.currentText() for cb in self._ai_selectors()))
+        self.ai_desc_edit.setPlainText(self._auto_description)
 
     def _start_ai_design(self) -> None:
         if not QWEN_DESIGN_ENGINE.available():
@@ -395,28 +449,47 @@ class VoiceStudioDialog(Dialog):
         if not text or not instruct:
             QMessageBox.information(self, "Champs requis", "Renseignez la description de la voix et le texte d'aperçu.")
             return
+        if self.chk_new_seed.isChecked() and self._designs:
+            self.spin_seed.setValue(random.randrange(1_000_000))
+        seed, count = self.spin_seed.value(), self.spin_variants.value()
+        prompt = build_voice_prompt(*(cb.currentText() for cb in self._ai_selectors()), instruct)
+        self._design_info = {"prompt": prompt, "seed": seed, "variants": count}
+        self.combo_variant.setEnabled(False)
         self.btn_ai_generate.setEnabled(False)
         self.btn_ai_play.setEnabled(False)
         self.btn_ai_export.setEnabled(False)
         self.btn_ai_save.setEnabled(False)
         self._set_ai_ready_highlight(False)
-        self.ai_progress.setValue(5)
-        self.ai_progress.setFormat("Création de la voix IA… %p %")
-        self.ai_progress.show()
-        self._ai_prog_timer.start()
+        self._start_progress("Création de la voix", float(self.config.get("voice_design_seconds", 0) or 45))
         self.status_lbl.setText("Génération de la voix IA en cours (Qwen3-TTS VoiceDesign)…")
-        worker = VoiceDesignWorker(text, instruct, language="French")
+        worker = VoiceDesignWorker(text, prompt, language="French", seed=seed, count=count)
         worker.status.connect(self.status_lbl.setText)
         worker.ready.connect(self._on_ai_design_ready)
         worker.failed.connect(self._on_ai_design_failed)
         self._design_worker = worker
         worker.start()
 
-    def _tick_ai_progress(self) -> None:
-        val = self.ai_progress.value()
-        if val < 92:
-            step = 4 if val < 45 else (2 if val < 75 else 1)
-            self.ai_progress.setValue(min(92, val + step))
+    def _start_progress(self, label: str, expected_seconds: float) -> None:
+        """Loading bar based on the time the same work took before (engines report no progress)."""
+        self._progress_label = label
+        self._progress_start = time.monotonic()
+        self._progress_expected = max(1.0, expected_seconds)
+        self._tick_progress()
+        self.progress.show()
+        self._progress_timer.start()
+
+    def _tick_progress(self) -> None:
+        elapsed = time.monotonic() - self._progress_start
+        # Slows down near the end instead of announcing a voice that is not ready.
+        ratio = elapsed / self._progress_expected
+        self.progress.setValue(int(100 * (0.9 * ratio if ratio < 1 else 1 - 0.1 / ratio)))
+        self.progress.setFormat(f"{self._progress_label}… environ %p % ({int(elapsed)} s)")
+
+    def _stop_progress(self) -> float:
+        """Hide the bar; returns the elapsed seconds."""
+        self._progress_timer.stop()
+        self.progress.hide()
+        return time.monotonic() - self._progress_start
 
     def _set_ai_ready_highlight(self, ready: bool) -> None:
         style = (
@@ -427,26 +500,38 @@ class VoiceStudioDialog(Dialog):
         self.btn_ai_play.setStyleSheet(style)
         self.btn_ai_save.setStyleSheet(style)
 
-    def _on_ai_design_ready(self, audio, sr: int) -> None:
-        self._ai_prog_timer.stop()
-        self.ai_progress.setValue(100)
-        self.ai_progress.setFormat("Voix prête ! 100 %")
-        self.ai_progress.show()
-        self._design_audio = np.asarray(audio, dtype=np.float32)
-        self._design_sr = int(sr)
+    def _on_ai_design_ready(self, designs: list) -> None:
+        self.config.set("voice_design_seconds", round(self._stop_progress(), 1))
+        self.progress.setValue(100)
+        self.progress.setFormat("Voix prête ! 100 %")
+        self.progress.show()
+        self._designs = designs
+        self.combo_variant.clear()
+        self.combo_variant.addItems([f"Voix {i + 1} / {len(designs)}" for i in range(len(designs))])
+        self.combo_variant.setEnabled(len(designs) > 1)
         self.btn_ai_generate.setEnabled(True)
         self.btn_ai_play.setEnabled(True)
         self.btn_ai_export.setEnabled(True)
         self.btn_ai_save.setEnabled(True)
         self._set_ai_ready_highlight(True)
-        self.status_lbl.setText("Voix IA prête (100 %) ! Cliquez sur « Écouter l'aperçu » ou « Enregistrer dans mes voix ».")
-        self._play_ai_preview()
+        self.status_lbl.setText(f"{len(designs)} voix créée(s) avec la graine {self._design_info.get('seed', 0)}. "
+                                "Changez de « Voix choisie » pour les comparer, puis enregistrez votre préférée.")
+        self._choose_variant(0)
+
+    def _choose_variant(self, index: int) -> None:
+        """Select one of the created voices and play it."""
+        if 0 <= index < len(self._designs):
+            audio, sr = self._designs[index]
+            self._design_audio, self._design_sr = np.asarray(audio, dtype=np.float32), int(sr)
+            self._play_ai_preview()
 
     def _on_ai_design_failed(self, msg: str) -> None:
-        self._ai_prog_timer.stop()
-        self.ai_progress.hide()
+        self._stop_progress()
         self._set_ai_ready_highlight(False)
         self.btn_ai_generate.setEnabled(True)
+        for widget in (self.btn_ai_play, self.btn_ai_export, self.btn_ai_save):
+            widget.setEnabled(bool(self._designs))          # the previous voices are still there
+        self.combo_variant.setEnabled(len(self._designs) > 1)
         self.status_lbl.setText(msg)
         QMessageBox.warning(self, "Création IA impossible", msg)
 
@@ -505,6 +590,7 @@ class VoiceStudioDialog(Dialog):
         voices.append({
             "id": vid, "name": f"{name} (IA)", "engine": engine, "language": self.language,
             "gender": gender, "prompt": portable, "speaker_wav": portable, "is_custom": True,
+            "design": {**self._design_info, "variant": self.combo_variant.currentIndex() + 1},
         })
         self.config.data["custom_voices"][engine] = voices
         self.config.save()
@@ -540,6 +626,28 @@ class VoiceStudioDialog(Dialog):
         idx = self.combo_base.findData(select_id) if select_id else 0
         self.combo_base.setCurrentIndex(max(0, idx))
         self.combo_base.blockSignals(False)
+        self._sync_read_engine()
+
+    def _sync_read_engine(self, _index: int = 0) -> None:
+        """Only a recorded, imported or AI-made voice can move to another engine."""
+        voice = self.catalog.get(self.combo_base.currentData() or "") or {}
+        cloned = bool(voice.get("is_custom") and voice.get("speaker_wav"))
+        index = self.combo_read_engine.findData(voice.get("engine")) if cloned else -1
+        self.combo_read_engine.setEnabled(cloned)
+        self.combo_read_engine.setCurrentIndex(index)
+        problem = index >= 0 and not self.combo_read_engine.model().item(index).isEnabled()
+        self.lbl_read_engine.setText("Ce moteur ne peut pas lire cette voix : choisissez-en un autre." if problem
+                                     else "" if cloned else "Fixe pour les voix intégrées")
+
+    def _change_read_engine(self, _index: int) -> None:
+        voice_id, engine = self.combo_base.currentData() or "", self.combo_read_engine.currentData() or ""
+        if not engine or (self.catalog.get(voice_id) or {}).get("engine") == engine:
+            return
+        self.config.set_voice_engine(voice_id, engine)
+        self.catalog.refresh()
+        self._populate_voices(voice_id)
+        self.voices_changed.emit()
+        self.status_lbl.setText(f"Cette voix sera lue par {self.combo_read_engine.currentText()}.")
 
     def _populate_saved(self, select_id: str = "") -> None:
         self.combo_saved.blockSignals(True)
@@ -559,6 +667,7 @@ class VoiceStudioDialog(Dialog):
             formant_ratio=self.sl_formant.value() / 100.0,
             speed=self.sl_speed.value() / 100.0,
             pitch_range=self.sl_expr.value() / 100.0,
+            volume_pct=self.sl_volume.value(),
             bass_db=self.sl_bass.value() / 2.0,
             treble_db=self.sl_treble.value() / 2.0,
             breathiness=self.sl_breath.value(),
@@ -578,6 +687,7 @@ class VoiceStudioDialog(Dialog):
             self.sl_formant.setValue(int(round(tr.formant_ratio * 100.0)))
             self.sl_speed.setValue(int(round(tr.speed * 100.0)))
             self.sl_expr.setValue(int(round(tr.pitch_range * 100.0)))
+            self.sl_volume.setValue(tr.volume_pct)
             self.sl_bass.setValue(int(round(tr.bass_db * 2.0)))
             self.sl_treble.setValue(int(round(tr.treble_db * 2.0)))
             self.sl_breath.setValue(int(tr.breathiness))
@@ -600,6 +710,7 @@ class VoiceStudioDialog(Dialog):
         self.lb_formant.setText(f"{tr.formant_ratio:.2f}")
         self.lb_speed.setText(f"{tr.speed:.2f}×")
         self.lb_expr.setText(f"{tr.pitch_range:.2f}")
+        self.lb_volume.setText(f"{tr.volume_pct} %")
         self.lb_bass.setText(f"{tr.bass_db:+.1f} dB" if tr.bass_db else "0.0 dB")
         self.lb_treble.setText(f"{tr.treble_db:+.1f} dB" if tr.treble_db else "0.0 dB")
         self.lb_breath.setText(f"{tr.breathiness} %")
@@ -607,7 +718,7 @@ class VoiceStudioDialog(Dialog):
         self.lb_reverb.setText(f"{tr.reverb} %")
         self.lb_echo.setText(f"{tr.echo} %")
         self.lb_double.setText(f"{tr.double_voice} %")
-        preset = tr.preset_name()
+        preset = VoiceTransform.from_dict({**tr.to_dict(), "volume_pct": 100}).preset_name()
         idx = self.combo_preset.findData(preset)
         if idx >= 0 and self.combo_preset.currentIndex() != idx:
             self.combo_preset.blockSignals(True)
@@ -630,7 +741,9 @@ class VoiceStudioDialog(Dialog):
             return
         preset = self.combo_preset.currentData()
         if preset and preset != CUSTOM_PRESET_LABEL:
-            self.set_transform(VoiceTransform.from_preset(preset))
+            fx = VoiceTransform.from_preset(preset)
+            fx.volume_pct = self.sl_volume.value()    # an effect does not change the chosen volume
+            self.set_transform(fx)
             if self._tester and self._tester.isRunning() and not self._fx_debounce.isActive():
                 self._fx_debounce.start()
 
@@ -740,7 +853,7 @@ class VoiceStudioDialog(Dialog):
             self.catalog.refresh()
             self._populate_voices(dlg.saved_voice["id"])
             self.voices_changed.emit()
-            self.status_lbl.setText(f"Voix enregistrée au micro : « {dlg.saved_voice['name']} » sélectionnée.")
+            self.status_lbl.setText(f"Voix enregistrée : « {dlg.saved_voice['name']} » sélectionnée.")
 
     def _import_audio_clip(self) -> None:
         audio_path, _ = QFileDialog.getOpenFileName(
@@ -749,13 +862,9 @@ class VoiceStudioDialog(Dialog):
         )
         if not audio_path:
             return
-        engine_label, ok = QInputDialog.getItem(
-            self, "Moteur de clonage local", "Moteur hors ligne :",
-            ["Pocket TTS (processeur)", "Qwen3-TTS Base (NVIDIA)"], preferred_clone_index(), False,
-        )
-        if not ok:
+        engine = ask_clone_engine(self)
+        if not engine:
             return
-        engine = "pocket" if engine_label.startswith("Pocket") else "qwen_clone"
         name, ok = QInputDialog.getText(self, "Nom de l'extrait vocal", "Nom :", text=Path(audio_path).stem)
         name = name.strip()
         if not ok or not name:
@@ -785,8 +894,9 @@ class VoiceStudioDialog(Dialog):
     # ── Live test ────────────────────────────────────────────────────────────
     def _toggle_test(self) -> None:
         if self._tester and self._tester.isRunning():
-            self._tester.cancel()
-            self._tester.wait(1000)
+            retire(self._tester)
+            self._tester = None
+            self._stop_progress()
             self.btn_test.setText("Tester la voix")
             self.status_lbl.setText("Test annulé.")
             return
@@ -800,21 +910,29 @@ class VoiceStudioDialog(Dialog):
             voice, speed=1.0, volume=volume, text=text,
             voice_fx=self.current_transform().to_dict(),
             humanize=self.config.get("humanize", "off"),
-            loop=True,
+            loop=True, harmonize=bool(self.config.get("harmonize", True)),
         )
-        worker.status.connect(self.status_lbl.setText)
+        worker.status.connect(self._on_test_status)
         worker.done.connect(self._on_test_done)
         worker.failed.connect(self._on_test_failed)
         self._tester = worker
         self.btn_test.setText("Arrêter le test")
         self.status_lbl.setText("Génération et application des effets…")
+        self._start_progress("Préparation de la voix", 25 if self.catalog.is_slow(voice["id"]) else 6)
         worker.start()
 
+    def _on_test_status(self, msg: str) -> None:
+        self.status_lbl.setText(msg)
+        if msg.startswith("Lecture"):       # generated: the voice is now playing
+            self._stop_progress()
+
     def _on_test_done(self, msg: str) -> None:
+        self._stop_progress()
         self.btn_test.setText("Tester la voix")
         self.status_lbl.setText(msg)
 
     def _on_test_failed(self, msg: str) -> None:
+        self._stop_progress()
         self.btn_test.setText("Tester la voix")
         self.status_lbl.setText(msg)
         QMessageBox.warning(self, "Test impossible", msg)
@@ -823,11 +941,11 @@ class VoiceStudioDialog(Dialog):
         # The Close button and Escape both go through done(), unlike closeEvent.
         self._fx_debounce.stop()
         self._design_player.stop()
-        if self._tester and self._tester.isRunning():
-            self._tester.cancel()
-        for worker in (self._tester, self._design_worker):
-            if worker and worker.isRunning():
-                self.status_lbl.setText("Fermeture à la fin du calcul vocal en cours…")
-                QTimer.singleShot(100, self, lambda: self.done(result))
-                return
+        retire(self._tester)
+        self._tester = None
+        if self._design_worker and self._design_worker.isRunning():
+            self.status_lbl.setText("Fermeture à la fin de la création de la voix…")
+            QTimer.singleShot(100, self, lambda: self.done(result))
+            return
+        self._progress_timer.stop()
         super().done(result)

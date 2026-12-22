@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "voice_fx": {"pitch_semitones": 0.0, "formant_ratio": 1.0, "speed": 1.0},
     "voice_profiles": [],
     "humanize": "off",
+    "harmonize": True,
     "ui_language": "fr",
     "theme": DEFAULT_THEME,
     "custom_colors": {},
@@ -120,6 +121,17 @@ class Config:
     def custom_voices(self, engine: str) -> list[dict]:
         """Return the user's custom voices for one engine."""
         return self.data.setdefault("custom_voices", {}).setdefault(engine, [])
+
+    def set_voice_engine(self, voice_id: str, engine: str) -> None:
+        """Read a cloned voice with another engine; its id, and so every character using it, stays."""
+        for name in list(self.data.get("custom_voices", {})):
+            voices = self.custom_voices(name)
+            voice = next((v for v in voices if v.get("id") == voice_id), None)
+            if voice:
+                voices.remove(voice)
+                self.custom_voices(engine).append({**voice, "engine": engine})
+                self.save()
+                return
 
     # ── Saved voice profiles (voice + pitch/formant/speed preset) ────────────
     def voice_profiles(self) -> list[dict]:

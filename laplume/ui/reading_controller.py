@@ -16,10 +16,12 @@ from laplume.storage.config import Config
 from laplume.tts.audio_cache import BookPreloader
 from laplume.tts.base import get_engine
 from laplume.tts.catalog import VoiceCatalog
+from laplume.tts.emergency import register
 from laplume.tts.live_reading import LiveReadingPreparer
 from laplume.tts.prefetch import ReadingWorker
 from laplume.tts.preload import VoicePreloader
 from laplume.tts.resolver import ReadingParams, VoiceResolver
+from laplume.tts.voice_fx import combine_fx
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ class ReadingController(QObject):
     engine_needed = Signal(str)                   # engine name to install
     book_finished = Signal()
     live_changed = Signal(bool)
+    recording = Signal(int, int, int)             # ready, total, seconds before playback (-1: playing)
 
     def __init__(self, config: Config, catalog: VoiceCatalog) -> None:
         super().__init__()
@@ -58,6 +61,7 @@ class ReadingController(QObject):
         self._restart_timer.setSingleShot(True)
         self._restart_timer.setInterval(RESTART_DELAY_MS)
         self._restart_timer.timeout.connect(self._restart_now)
+        register(self)
 
     # ── Settings ─────────────────────────────────────────────────────────────
     def params(self) -> ReadingParams:
@@ -66,7 +70,8 @@ class ReadingController(QObject):
                              volume=int(self.config.get("volume", 95)) / 100.0,
                              emotion_mode=bool(self.config.get("emotion_mode", True)),
                              cinematic_mode=bool(self.config.get("cinematic_mode", False)),
-                             language=self.config.get("ui_language", "fr"))
+                             language=self.config.get("ui_language", "fr"),
+                             harmonize=bool(self.config.get("harmonize", True)))
 
     def resolver(self) -> VoiceResolver:
         """Voice resolver built from the current voice settings and per-book character choices."""
@@ -83,7 +88,7 @@ class ReadingController(QObject):
             character_merges=meta.get("character_merges", {}),
             character_ignored=set(meta.get("character_ignored", [])),
             language=self.config.get("ui_language", "fr"),
-            narrator_fx=meta.get("narrator_fx") or self.config.get("voice_fx", {}),
+            narrator_fx=combine_fx(self.config.get("voice_fx", {}), meta.get("narrator_fx")).to_dict(),
             character_fx=meta.get("character_fx", {}),
             humanize=self.config.get("humanize", "off"),
         )
@@ -182,6 +187,11 @@ class ReadingController(QObject):
             self._set_state(PLAYING)
         elif self.state == IDLE:
             self.play(self.index)
+
+    def play_now(self) -> None:
+        """Start without waiting for the recording to be far enough ahead."""
+        if self._worker:
+            self._worker.play_now()
 
     def play(self, base_index: int | None = None) -> None:
         """Start reading from a base segment index."""
@@ -292,6 +302,7 @@ class ReadingController(QObject):
         worker.reading_done.connect(lambda g=gen: self._on_done(g))
         worker.failed.connect(lambda msg, g=gen: self._on_failed(msg, g))
         worker.status.connect(lambda msg, g=gen: g == self._generation and self.status.emit(msg))
+        worker.recording.connect(lambda n, t, eta, g=gen: g == self._generation and self.recording.emit(n, t, eta))
         self._worker = worker
         worker.start()
         self._set_state(PLAYING)

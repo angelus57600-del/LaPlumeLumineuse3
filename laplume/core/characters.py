@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from .cleaning import is_skippable
 from .segmentation import (
     DIALOGUE_STARTS, MAX_SEGMENT_CHARS, NARRATOR, SPEECH_VERBS, Segment, detect_speaker_gender,
-    end_pause, group_sentences, parse_colon_dialogue,
+    end_pause, group_sentences, is_dialogue, parse_colon_dialogue,
 )
 
 UNKNOWN_SPEAKER = "Inconnu"

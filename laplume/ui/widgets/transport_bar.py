@@ -28,13 +28,14 @@ def speed_label(value: int) -> str:
 
 
 class TransportBar(QWidget):
-    """Previous book · Start · Play/Pause · Stop · Next book | progress | speed | volume."""
+    """Previous book · Start · Play/Pause · Stop · Next book · Emergency stop | progress | speed | volume."""
 
     previous_book = Signal()
     next_book = Signal()
     restart = Signal()
     play_pause = Signal()
     stop = Signal()
+    emergency = Signal()
     seek = Signal(int)                 # percentage 0..1000 (per mille)
     speed_changed = Signal(int)        # hundredths: 25..400
     volume_changed = Signal(int)       # percent: 0..200
@@ -64,6 +65,11 @@ class TransportBar(QWidget):
                             (self.btn_next, self.next_book)):
             btn.clicked.connect(signal.emit)
             row.addWidget(btn)
+        self.btn_emergency = IconButton("square", "Arrêt d'urgence : couper immédiatement toutes les voix (F12)",
+                                        text="STOP", color="#FFFFFF", size=14, flat=False)
+        self.btn_emergency.setObjectName("Emergency")
+        self.btn_emergency.clicked.connect(self.emergency.emit)
+        row.addWidget(self.btn_emergency)
 
         row.addSpacing(s["m"])
         self.progress = QSlider(Qt.Horizontal)

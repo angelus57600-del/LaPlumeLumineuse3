@@ -20,7 +20,8 @@ from PySide6.QtCore import QThread, Signal
 
 from laplume.core.analysis import Chapter
 from laplume.core.segmentation import CLONED_VOICE_SEGMENT_CHARS, Segment, split_segments
-from laplume.tts.base import EngineError, get_engine
+from laplume.tts.audio_cache import CACHE, segment_key
+from laplume.tts.base import EngineError, apply_gain, get_engine
 from laplume.tts.resolver import ReadingParams, VoiceResolver
 from laplume.tts.voice_fx import postprocess_audio
 
@@ -96,6 +97,7 @@ class AudioExportWorker(QThread):
         total = sum(len(j.segments) for j in jobs) or 1
         current = 0
         written: list[Path] = []
+        wav_path: Path | None = None
         try:
             for job in jobs:
                 wav_path = job.path.with_name(f".{uuid4().hex}.wav")
@@ -135,10 +137,13 @@ class AudioExportWorker(QThread):
                 if srt:
                     final.with_suffix(".srt").write_text("\n".join(srt), encoding="utf-8")
         except InterruptedError:
-            wav_path.unlink(missing_ok=True)
+            if wav_path:
+                wav_path.unlink(missing_ok=True)
             self.status.emit("Export annulé.")
             return
         except EngineError as exc:
+            if wav_path:
+                wav_path.unlink(missing_ok=True)
             self.failed.emit(str(exc))
             return
         except Exception as exc:
@@ -154,10 +159,13 @@ class AudioExportWorker(QThread):
             raise EngineError("Aucune voix disponible pour l'export.")
         request = self.resolver.request_for(seg, self.params)
         request.stop = self._stop
-        audio, sr = engine.synthesize(voice, request)
+        # The effects level the loudness again: the volume has to come after them.
+        volume, request.volume = request.volume, 1.0
+        audio, sr = CACHE.get(segment_key(voice, request)) or engine.synthesize(voice, request)
         if len(audio) > 0:
-            audio, sr = postprocess_audio(audio, sr, request.voice_fx, request.humanize, request.text)
-        return audio, sr
+            audio, sr = postprocess_audio(audio, sr, request.voice_fx, request.humanize, request.text,
+                                          request.harmonize)
+        return apply_gain(audio, volume), sr
 
     def _finalize(self, wav_path: Path, target: Path) -> Path:
         """Stream to MP3 without loading a whole book into RAM or requiring ffmpeg."""

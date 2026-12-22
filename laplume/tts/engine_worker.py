@@ -5,7 +5,7 @@ conflict with the main program (numpy, torch, transformers). It therefore runs
 here, with *only* its own folder on sys.path, and talks to the program through
 one JSON object per line on stdin/stdout.
 
-Requests:  {"op": "synth"|"design"|"download"|"ping", ...}
+Requests:  {"op": "synth"|"synth_batch"|"design"|"download"|"ping", ...}
 Replies:   {"ok": true, ...} or {"ok": false, "error": "..."}
 """
 from __future__ import annotations
@@ -244,11 +244,16 @@ class QwenDesign:
         text = req["text"]
         instruct = req["instruct"]
         language = req.get("language", "French")
+        outs = req["outs"]
+        # Same seed, prompt and number of variants: same voices.
+        torch.manual_seed(int(req.get("seed", 0)))
         with torch.inference_mode():
             wavs, sr = model.generate_voice_design(
-                text=text, language=language, instruct=instruct,
+                text=[text] * len(outs), language=language, instruct=[instruct] * len(outs),
+                max_new_tokens=min(2048, 100 + 2 * len(text)),
             )
-        write_array(req["out"], wavs[0], int(sr))
+        for out, wav in zip(outs, wavs):
+            write_array(out, wav, int(sr))
         return {"sr": int(sr)}
 
 
@@ -260,22 +265,43 @@ class QwenClone(QwenDesign):
         super().__init__()
         self._prompts: dict[tuple[str, int], object] = {}
 
-    def synth(self, req: dict) -> dict:
+    def _prompt(self, reference: str):
         from pathlib import Path
+        path = Path(reference)
+        key = (str(path), path.stat().st_mtime_ns)
+        if key not in self._prompts:
+            self._prompts[key] = self._load().create_voice_clone_prompt(
+                ref_audio=str(path), x_vector_only_mode=True)
+        return self._prompts[key]
+
+    def synth(self, req: dict) -> dict:
+        return self.synth_batch({**req, "items": [req]})
+
+    def synth_batch(self, req: dict) -> dict:
+        """Several passages (and voices) at once: far faster than one by one on a graphics card."""
         import torch
         model = self._load()
-        path = Path(req["voice"]["prompt"])
-        key = (str(path), path.stat().st_mtime_ns)
-        with torch.inference_mode():
-            prompt = self._prompts.get(key)
-            if prompt is None:
-                prompt = model.create_voice_clone_prompt(
-                    ref_audio=str(path), x_vector_only_mode=True)
-                self._prompts[key] = prompt
-            wavs, sr = model.generate_voice_clone(
-                text=req["text"], language=req.get("language", "French"),
-                voice_clone_prompt=prompt)
-        write_array(req["out"], wavs[0], int(sr))
+        items = req["items"]
+        texts = [unicodedata.normalize("NFC", item["text"]) for item in items]
+        # 12.5 sound codes per second of speech, about one per character. Now and then a passage
+        # never ends: without a limit it blocks its whole group for minutes.
+        limit = min(2048, int(40 + 1.7 * max(len(t) for t in texts)))
+        try:
+            with torch.inference_mode():
+                prompts = [p for item in items for p in self._prompt(item["voice"]["prompt"])]
+                wavs, sr = model.generate_voice_clone(
+                    text=texts, language=req.get("language", "French"),
+                    voice_clone_prompt=prompts, max_new_tokens=limit)
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            raise
+        endless = []
+        for item, wav in zip(items, wavs):
+            write_array(item["out"], wav, int(sr))
+            if len(wav) / sr >= (limit - 2) / 12.5:
+                endless.append(item)
+        if endless and not req.get("again"):
+            self.synth_batch({**req, "items": endless, "again": True})
         return {"sr": int(sr)}
 
 
@@ -307,7 +333,7 @@ def serve(engine_name: str) -> None:
             op = req.get("op")
             if op == "ping":
                 reply = {}
-            elif op in ("synth", "design", "download"):
+            elif op in ("synth", "synth_batch", "design", "download"):
                 reply = getattr(adapter, op)(req)
             else:
                 raise ValueError(f"opération inconnue : {op}")

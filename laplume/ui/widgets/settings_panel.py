@@ -1,11 +1,15 @@
-"""Right panel (hidden by default): three cards — Voix · Lecture · Apparence."""
+"""Right panel (hidden by default): four tabs — Voix · Lecture · Affichage · Système.
+
+The Voix tab follows the order in which voices are used: who reads, the
+characters, how the voice sounds, then creating and managing voices.
+"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-                               QVBoxLayout, QWidget)
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from laplume.tts.base import all_engines
 from laplume.tts.catalog import LANGUAGES
@@ -25,9 +29,9 @@ def _section(text: str) -> QLabel:
 
 
 class _Card(QFrame):
-    """Rounded card with an icon + title header."""
+    """Rounded card with an icon + title header; a *collapsible* one starts closed."""
 
-    def __init__(self, title: str, icon: str, widgets: list[QWidget]) -> None:
+    def __init__(self, title: str, icon: str, widgets: list[QWidget], collapsible: bool = False) -> None:
         super().__init__()
         self.setObjectName("Card")
         s = theme.SPACE
@@ -42,8 +46,22 @@ class _Card(QFrame):
         label.setObjectName("CardTitle")
         header.addWidget(label, 1)
         layout.addLayout(header)
+        content = QWidget()
+        content.setObjectName("TabInner")
+        inner = QVBoxLayout(content)
+        inner.setContentsMargins(0, 0, 0, 0)
+        inner.setSpacing(s["s"])
         for widget in widgets:
-            layout.addWidget(widget)
+            inner.addWidget(widget)
+        layout.addWidget(content)
+        if collapsible:
+            self.toggle = QPushButton("Ouvrir")
+            self.toggle.setCheckable(True)
+            self.toggle.setAccessibleName(f"Ouvrir ou fermer : {title}")
+            self.toggle.toggled.connect(content.setVisible)
+            self.toggle.toggled.connect(lambda on: self.toggle.setText("Fermer" if on else "Ouvrir"))
+            header.addWidget(self.toggle)
+            content.hide()
         theme.manager().changed.connect(self._refresh)
         self._refresh()
 
@@ -84,6 +102,8 @@ class SettingsPanel(QWidget):
     cancel_test_requested = Signal()
     manage_voices_requested = Signal()
     voice_studio_requested = Signal()
+    characters_requested = Signal()
+    harmonize_toggled = Signal(bool)
     emotion_toggled = Signal(bool)
     cinematic_toggled = Signal(bool)
     live_reading_requested = Signal()
@@ -107,13 +127,21 @@ class SettingsPanel(QWidget):
         self._testing = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        for title, cards in (("Voix", self._voice_tab()), ("Lecture", self._reading_tab()),
+                             ("Affichage", self._appearance_tab()), ("Système", self._system_tab())):
+            self.tabs.addTab(self._page(cards), title)
+        layout.addWidget(self.tabs)
+
+    @staticmethod
+    def _page(cards: list[QFrame]) -> QScrollArea:
         inner = QWidget()
         inner.setObjectName("TabInner")
         inner.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         column = QVBoxLayout(inner)
-        column.setContentsMargins(0, 0, theme.SPACE["s"], 0)
+        column.setContentsMargins(0, theme.SPACE["s"], theme.SPACE["s"], 0)
         column.setSpacing(theme.SPACE["m"])
-        for card in (self._voice_tab(), self._reading_tab(), self._appearance_tab()):
+        for card in cards:
             card.setMinimumWidth(0)
             column.addWidget(card)
         column.addStretch()
@@ -122,10 +150,10 @@ class SettingsPanel(QWidget):
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        layout.addWidget(area)
+        return area
 
     # ── Tabs ─────────────────────────────────────────────────────────────────
-    def _voice_tab(self) -> QFrame:
+    def _voice_tab(self) -> list[QFrame]:
         self.combo_language = _combo()
         for name, code in LANGUAGES:
             self.combo_language.addItem(name, code)
@@ -161,42 +189,55 @@ class SettingsPanel(QWidget):
         btn_studio.clicked.connect(self.voice_studio_requested.emit)
         self.status = _hint("")
         self.status.hide()
-        return _Card("Voix", "audio-lines", [_section("Langue"), self.combo_language, _section("Moteur"), self.combo_engine,
-                     _section("Voix principale"), self.combo_voice,
-                     _section("Humaniser les voix"), self.combo_humanize,
-                     _hint("Micro-variations et respirations douces sur les longues phrases."),
-                     _section("Modification de voix"), self.voice_fx_editor,
-                     self.btn_test, self.status,
-                     _section("Voix des répliques"), QLabel("Voix homme"), self.combo_male,
-                     QLabel("Voix femme"), self.combo_female,
-                     _hint("Détectées automatiquement dans le texte (« dit-il », « dit-elle »)."),
-                     _section("Mes voix"), btn_studio, manage])
+        self.chk_harmonize = QCheckBox("Harmoniser les volumes")
+        self.chk_harmonize.setToolTip("Remonte les voix faibles et baisse les voix trop fortes")
+        self.chk_harmonize.toggled.connect(self.harmonize_toggled)
+        btn_characters = QPushButton("Fiche personnages…")
+        btn_characters.setToolTip("Choisir la voix et le volume de chaque personnage du livre ouvert")
+        btn_characters.clicked.connect(self.characters_requested.emit)
+        self.btn_live = QPushButton("Lecture vivante IA")
+        self.btn_live.setToolTip("Chaque personnage lit ses répliques avec sa voix et son émotion")
+        self.btn_live.clicked.connect(self.live_reading_requested.emit)
+        self.fx_card = _Card("Modifier le son", "sliders-horizontal", [
+            _hint("S'applique à la voix principale."), self.voice_fx_editor,
+            _section("Humaniser les voix"), self.combo_humanize,
+            _hint("Micro-variations et respirations douces sur les longues phrases.")], collapsible=True)
+        return [
+            _Card("Voix qui lit", "audio-lines", [
+                _section("Langue"), self.combo_language, _section("Moteur"), self.combo_engine,
+                _section("Voix principale"), self.combo_voice, self.btn_test, self.status,
+                self.chk_harmonize, _hint("Toutes les voix au même niveau : ni trop fortes, ni trop faibles.")]),
+            _Card("Personnages", "users", [
+                _hint("Voix par défaut des répliques, détectées dans le texte (« dit-il », « dit-elle »)."),
+                QLabel("Voix homme"), self.combo_male, QLabel("Voix femme"), self.combo_female,
+                btn_characters, self.btn_live]),
+            self.fx_card,
+            _Card("Créer et gérer mes voix", "mic", [
+                _hint("Studio : créer, enregistrer ou cloner une voix. Gérer : installer, importer, partager."),
+                btn_studio, manage]),
+        ]
 
-    def _reading_tab(self) -> QFrame:
+    def _reading_tab(self) -> list[QFrame]:
         self.chk_emotion = QCheckBox("Intonations émotionnelles")
         self.chk_emotion.toggled.connect(self.emotion_toggled)
         self.chk_cinematic = QCheckBox("Lecture cinématique")
         self.chk_cinematic.toggled.connect(self.cinematic_toggled)
-        self.btn_live = QPushButton("Lecture vivante IA")
-        self.btn_live.setObjectName("Primary")
-        self.btn_live.clicked.connect(self.live_reading_requested.emit)
         self.combo_output = _combo()
         self.combo_output.addItem("Sortie par défaut de Windows", "")
         for name in output_devices():
             self.combo_output.addItem(name, name)
         self.combo_output.currentIndexChanged.connect(
             lambda _: self.output_changed.emit(self.combo_output.currentData() or ""))
-        return _Card("Lecture", "book-open-text", [_section("Sortie audio"), self.combo_output,
-                     _hint("Casque ou haut-parleurs : choisissez où le son est envoyé."),
-                     _section("Interprétation"), self.chk_emotion,
-                     _hint("La vitesse et le ton suivent l'émotion du passage (colère, peur, joie…)."),
-                     self.chk_cinematic, _hint("Pauses plus marquées après les phrases dramatiques."),
-                     _section("Lecture vivante IA"),
-                     _hint("Chaque personnage lit ses répliques avec sa voix et son émotion. "
-                           "Choisissez les voix dans la Fiche personnages (clic droit sur un livre)."),
-                     self.btn_live])
+        return [
+            _Card("Sortie du son", "volume-2", [
+                self.combo_output, _hint("Casque ou haut-parleurs : choisissez où le son est envoyé.")]),
+            _Card("Interprétation", "sparkles", [
+                self.chk_emotion,
+                _hint("La vitesse et le ton suivent l'émotion du passage (colère, peur, joie…)."),
+                self.chk_cinematic, _hint("Pauses plus marquées après les phrases dramatiques.")]),
+        ]
 
-    def _appearance_tab(self) -> QFrame:
+    def _appearance_tab(self) -> list[QFrame]:
         self.combo_theme = _combo()
         mgr = theme.manager()
         for name in mgr.names:
@@ -221,6 +262,15 @@ class SettingsPanel(QWidget):
         self.chk_dyslexia = QCheckBox("Mode dyslexie")
         self.chk_dyslexia.setToolTip("Utilise la police OpenDyslexic pour faciliter la lecture")
         self.chk_dyslexia.toggled.connect(self.dyslexia_toggled)
+        return [
+            _Card("Thème et couleurs", "palette", [
+                self.combo_theme, _section("Couleurs personnalisées"), colors,
+                _hint("Choisir une couleur active le thème « Personnalisé ».")]),
+            _Card("Texte", "book-open-text", [
+                QLabel("Taille du texte"), self.spin_font, self.chk_dyslexia, _hint("Police OpenDyslexic.")]),
+        ]
+
+    def _system_tab(self) -> list[QFrame]:
         reset = QPushButton("Paramètres d'origine")
         reset.setToolTip("Vitesse ×1, volume 95 %, texte 18 px, mode dyslexie désactivé")
         reset.clicked.connect(self.reset_requested.emit)
@@ -237,14 +287,12 @@ class SettingsPanel(QWidget):
         )
         lbl_engines = QLabel("Moteurs IA (Pocket / Kyutai)")
         lbl_engines.setWordWrap(True)
-        return _Card("Apparence", "palette", [_section("Thème"), self.combo_theme, _section("Couleurs personnalisées"), colors,
-                     _hint("Choisir une couleur active le thème « Personnalisé »."),
-                     _section("Texte"), QLabel("Taille du texte"), self.spin_font, self.chk_dyslexia,
-                     _hint("Police OpenDyslexic."),
-                     _section("Dossiers des modèles"),
-                     QLabel("Modèles de voix"), models_row, self.lbl_models_dir,
-                     lbl_engines, engines_row, self.lbl_engines_dir,
-                     _section("Maintenance"), reset, btn_update])
+        return [
+            _Card("Dossiers", "folder", [
+                QLabel("Modèles de voix"), models_row, self.lbl_models_dir,
+                lbl_engines, engines_row, self.lbl_engines_dir]),
+            _Card("Maintenance", "rotate-ccw", [reset, btn_update]),
+        ]
 
     def _folder_row(self, dialog_title: str, tooltip: str, on_change) -> tuple[QWidget, QLabel]:
         row_w = QWidget()
@@ -276,6 +324,7 @@ class SettingsPanel(QWidget):
     def set_values(self, cfg) -> None:
         """Load the panel from the configuration without emitting signals."""
         for widget, value in ((self.chk_emotion, cfg.get("emotion_mode")),
+                              (self.chk_harmonize, cfg.get("harmonize", True)),
                               (self.chk_cinematic, cfg.get("cinematic_mode")),
                               (self.chk_dyslexia, cfg.get("dyslexia_mode"))):
             widget.blockSignals(True)

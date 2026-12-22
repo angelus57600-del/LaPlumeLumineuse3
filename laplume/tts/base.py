@@ -34,7 +34,9 @@ class SynthRequest:
     language: str = "fr"
     voice_fx: dict | None = None
     humanize: str = "off"
+    harmonize: bool = False      # bring every voice to the same loudness
     stop: threading.Event = field(default_factory=threading.Event)
+    used_fallback: bool = False  # set when another voice had to read this passage
 
 
 class EngineError(RuntimeError):
@@ -199,6 +201,17 @@ def finish_audio(audio: np.ndarray, volume: float) -> np.ndarray:
     if audio.ndim > 1:
         audio = audio.mean(axis=1)
     return np.clip(audio * float(volume), -1.0, 1.0).astype(np.float32)
+
+
+def apply_gain(audio: np.ndarray, gain: float) -> np.ndarray:
+    """Final volume. Boosts are rounded off near full scale instead of crackling."""
+    out = np.asarray(audio, dtype=np.float32) * float(gain)
+    if gain > 1.0:
+        knee = 0.8
+        level = np.abs(out)
+        loud = level > knee
+        out[loud] = np.sign(out[loud]) * (knee + (1 - knee) * np.tanh((level[loud] - knee) / (1 - knee)))
+    return np.clip(out, -1.0, 1.0).astype(np.float32)
 
 
 def trim_silence(audio: np.ndarray, sr: int, threshold: float = 0.005, keep_ms: int = 30) -> np.ndarray:

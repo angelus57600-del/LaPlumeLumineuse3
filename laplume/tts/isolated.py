@@ -130,6 +130,11 @@ class WorkerClient:
         # multi-character narration never stops and reloads models between paragraphs.
         if self.engine == "qwen_design":
             self.close_unused(keep_engine=self.engine)
+        else:
+            # The voice-creation model is only used in the Studio: give its graphics memory back.
+            for client in self._all:
+                if client.engine == "qwen_design":
+                    client.close_if_idle()
         paths.LOGS_DIR.mkdir(parents=True, exist_ok=True)
         paths.HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         self._log = open(paths.LOGS_DIR / f"moteur_{self.engine}.log", "a", encoding="utf-8")
@@ -187,16 +192,20 @@ class WorkerClient:
             self._log.close()
             self._log = None
 
+    def close_if_idle(self) -> None:
+        """Stop the worker unless it is answering a request."""
+        if self._process is not None and self._lock.acquire(blocking=False):
+            try:
+                self.close()
+            finally:
+                self._lock.release()
+
     @classmethod
     def close_unused(cls, keep_engine: str = "") -> None:
         """Stop running workers other than *keep_engine* to free GPU VRAM and RAM."""
         for client in cls._all:
-            if client.engine != keep_engine and client._process is not None:
-                if client._lock.acquire(blocking=False):
-                    try:
-                        client.close()
-                    finally:
-                        client._lock.release()
+            if client.engine != keep_engine:
+                client.close_if_idle()
 
     @classmethod
     def close_all(cls) -> None:
@@ -274,6 +283,9 @@ class IsolatedEngine(Engine):
             audio, sr = decode_audio_file(out)
         finally:
             remove_quietly(out)
+        return self._finish(audio, sr, request)
+
+    def _finish(self, audio, sr: int, request: SynthRequest) -> Audio:
         audio = trim_silence(audio, sr)
         audio = time_stretch(audio, sr, self.clamp_speed(request.speed))
         return finish_audio(smooth_audio(audio, sr), request.volume), sr

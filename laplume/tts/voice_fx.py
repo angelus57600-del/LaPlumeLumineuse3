@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .base import smooth_audio, time_stretch
+from .base import apply_gain, smooth_audio, time_stretch
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ SPEED_RANGE = (0.60, 1.60)        # speed multiplier (0.01 step)
 EXPRESSIVITY_RANGE = (0.50, 1.50) # pitch range factor (0.05 step)
 EQ_RANGE = (-10.0, 10.0)          # dB for bass / treble shelf (0.5 dB step)
 PCT_RANGE = (0, 100)              # percent (breathiness, grit, reverb, echo, double_voice)
-VOLUME_RANGE = (50, 150)          # percent
+VOLUME_RANGE = (10, 200)          # percent
 PAUSE_RANGE = (0.50, 2.00)        # pause multiplier
 
 ECHO_MODES = ("court", "long")
@@ -216,6 +216,24 @@ class VoiceTransform:
         if lvl in _HUMANIZE_STRENGTH and _HUMANIZE_STRENGTH[lvl] > 0:
             parts.append(f"hum:{lvl}")
         return "|".join(parts)
+
+
+def combine_fx(base: VoiceTransform | dict | None, override: VoiceTransform | dict | None) -> VoiceTransform:
+    """Effects of a voice once a character/narrator setting is applied on top.
+
+    A setting that only touches volume or pauses keeps the effects of the voice
+    itself; any other setting replaces them.
+    """
+    under, over = VoiceTransform.from_dict(base), VoiceTransform.from_dict(override)
+    if over.is_neutral():
+        return under
+    if VoiceTransform.from_dict({**over.to_dict(), "volume_pct": 100, "pause_scale": 1.0}).is_neutral():
+        return VoiceTransform.from_dict({
+            **under.to_dict(),
+            "volume_pct": under.volume_pct * over.volume_pct / 100.0,
+            "pause_scale": under.pause_scale * over.pause_scale,
+        })
+    return over
 
 
 # ── Parselmouth (Pitch + Formants + Expressivity + Speed) ────────────────────
@@ -529,13 +547,68 @@ def humanize_audio(audio: np.ndarray, sr: int, level: str = "naturel",
     return np.clip(out, -1.0, 1.0).astype(np.float32), sr
 
 
+# ── Harmonization (same loudness for every voice) ────────────────────────────
+TARGET_LOUDNESS = -18.0           # LUFS
+HARMONIZE_GAIN = (-24.0, 24.0)    # dB
+
+
+def _k_weighting(audio: np.ndarray, sr: int) -> np.ndarray:
+    """ITU-R BS.1770 filter: follows the ear, which hears high voices louder than low ones."""
+    from scipy.signal import lfilter
+    out = np.asarray(audio, dtype=np.float64)
+    # High shelf (+4 dB above ~1.7 kHz), then high-pass at 38 Hz.
+    k, q = math.tan(math.pi * 1681.974450955533 / sr), 0.7071752369554196
+    vh = 10 ** (3.999843853973347 / 20)
+    vb = vh ** 0.4996667741545416
+    a0 = 1 + k / q + k * k
+    out = lfilter([(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+                  [1, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0], out)
+    k, q = math.tan(math.pi * 38.13547087602444 / sr), 0.5003270373238773
+    a0 = 1 + k / q + k * k
+    return lfilter([1, -2, 1], [1, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0], out)
+
+
+def speech_loudness(audio: np.ndarray, sr: int) -> float | None:
+    """Perceived loudness of the speech in LUFS, pauses left out; None for silence."""
+    if audio is None or len(audio) == 0 or sr < 8000:
+        return None
+    power = _k_weighting(audio, sr) ** 2
+    size, hop = min(len(power), int(0.4 * sr)), max(1, int(0.1 * sr))
+    total = np.concatenate([[0.0], np.cumsum(power)])
+    starts = np.arange(0, len(power) - size + 1, hop)
+    blocks = (total[starts + size] - total[starts]) / size
+    blocks = blocks[blocks > 10 ** ((-60 + 0.691) / 10)]
+    if not len(blocks):
+        return None
+    blocks = blocks[blocks >= 0.1 * blocks.mean()]
+    return float(-0.691 + 10 * math.log10(blocks.mean()))
+
+
+def harmonize_audio(audio: np.ndarray, sr: int) -> np.ndarray:
+    """Raise a faint passage and lower a loud one to the common level."""
+    level = speech_loudness(audio, sr)
+    if level is None:
+        return audio
+    gain = max(HARMONIZE_GAIN[0], min(HARMONIZE_GAIN[1], TARGET_LOUDNESS - level))
+    return apply_gain(audio, 10 ** (gain / 20))
+
+
 def postprocess_audio(audio: np.ndarray, sr: int, fx: VoiceTransform | dict | None = None,
-                      humanize: str = "off", text: str = "") -> tuple[np.ndarray, int]:
-    """Full post-processing chain: Studio Vocal DSP then optional transparent humanization."""
+                      humanize: str = "off", text: str = "",
+                      harmonize: bool = False) -> tuple[np.ndarray, int]:
+    """Full post-processing chain: Studio Vocal DSP, humanization, harmonization, then the voice volume.
+
+    The volume comes last: every earlier step levels the loudness again.
+    """
     if audio is None or len(audio) == 0 or sr <= 0:
         return audio, sr
-    if fx:
-        audio, sr = apply_voice_transform(audio, sr, fx)
+    transform = VoiceTransform.from_dict(fx)
+    volume, transform.volume_pct = transform.volume_pct, 100
+    audio, sr = apply_voice_transform(audio, sr, transform)
     if humanize and humanize != "off":
         audio, sr = humanize_audio(audio, sr, level=humanize, text=text)
+    if harmonize:
+        audio = harmonize_audio(audio, sr)
+    if volume != 100:
+        audio = apply_gain(audio, volume / 100.0)
     return audio, sr

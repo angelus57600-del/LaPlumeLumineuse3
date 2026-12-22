@@ -12,7 +12,7 @@ from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, QPropertyA
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QComboBox, QFileDialog, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-                               QProgressDialog, QToolButton, QVBoxLayout, QWidget)
+                               QProgressBar, QProgressDialog, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from laplume import APP_NAME, APP_VERSION, GITHUB_REPO, short_version
 from laplume.core.book import LoadedBook
@@ -22,12 +22,13 @@ from laplume.storage.config import Config
 from laplume.storage.library import book_status
 from laplume.storage.updater import ReleaseInfo, UpdateChecker, UpdateDownloader
 from laplume.tts.catalog import VoiceCatalog
-from laplume.tts.voice_test import VoiceTestWorker
+from laplume.tts.voice_test import VoiceTestWorker, retire
 from laplume.ui import theme
 from laplume.ui.book_actions import BookActions
 from laplume.ui.dialogs.engine_install import EngineInstallDialog
 from laplume.ui.dialogs.help_dialog import HelpDialog
 from laplume.tts.base import get_engine
+from laplume.tts.emergency import stop_everything
 from laplume.tts.isolated import WorkerClient
 from laplume.tts.player import current_output_name, set_output_device
 from laplume.ui.dialogs.voice_manager import VoiceManagerDialog
@@ -35,6 +36,7 @@ from laplume.ui.dialogs.voice_studio import VoiceStudioDialog
 from laplume.ui.library_controller import LibraryController
 from laplume.ui.reading_controller import PAUSED, PLAYING, PREPARING, ReadingController
 from laplume.ui.widgets.book_card import pretty_title
+from laplume.ui.widgets.guided_tour import GuidedTour
 from laplume.ui.widgets.icon_button import IconButton
 from laplume.ui.widgets.library_panel import LibraryPanel
 from laplume.ui.widgets.reader_view import ReaderView
@@ -53,7 +55,13 @@ class _KeyFilter(QObject):
         self.window = window
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt API)
-        if event.type() != QEvent.KeyPress or not self.window.isActiveWindow():
+        if event.type() != QEvent.KeyPress:
+            return False
+        if event.key() == Qt.Key_F12:         # works in every window of the program, even while typing
+            if not event.isAutoRepeat():
+                self.window.emergency_stop()
+            return True
+        if not self.window.isActiveWindow():
             return False
         focus = QApplication.focusWidget()
         if isinstance(focus, TEXT_INPUTS) or (isinstance(focus, QComboBox) and focus.view().isVisible()):
@@ -169,6 +177,19 @@ class MainWindow(QMainWindow):
         self.status.setContentsMargins(theme.SPACE["l"], theme.SPACE["xs"], theme.SPACE["l"], theme.SPACE["s"])
         self.status.setWordWrap(True)
         column.addWidget(self.status)
+        self.recording_row = QWidget()
+        rec = QHBoxLayout(self.recording_row)
+        rec.setContentsMargins(theme.SPACE["l"], 0, theme.SPACE["l"], theme.SPACE["m"])
+        rec.setSpacing(theme.SPACE["s"])
+        self.recording_bar = QProgressBar()
+        self.recording_bar.setObjectName("Loading")
+        self.btn_play_now = QPushButton("Lire maintenant")
+        self.btn_play_now.setToolTip("Commencer tout de suite, avec un risque d'arrêts entre les passages")
+        self.btn_play_now.clicked.connect(self.reading.play_now)
+        rec.addWidget(self.recording_bar, 1)
+        rec.addWidget(self.btn_play_now)
+        self.recording_row.hide()
+        column.addWidget(self.recording_row)
 
         middle.addWidget(self.library_panel)
         middle.addWidget(centre, 1)
@@ -204,7 +225,7 @@ class MainWindow(QMainWindow):
         titles.addWidget(tagline)
         row.addLayout(titles)
         row.addStretch()
-        self.btn_help = IconButton("book-open-text", "Aide : détection automatique des personnages (F1)",
+        self.btn_help = IconButton("book-open-text", "Aide et tutoriels (F1)",
                                    text="Aide", flat=False, size=18)
         self.btn_help.setObjectName("VoicePill")
         self.btn_help.clicked.connect(self.open_help)
@@ -297,6 +318,7 @@ class MainWindow(QMainWindow):
         rd.position_changed.connect(self._on_position)
         rd.status.connect(self._set_status)
         rd.error.connect(self._on_error)
+        rd.recording.connect(self._on_recording)
         rd.engine_needed.connect(self.install_engine)
         rd.book_finished.connect(lambda: self.open_neighbour(1))
         rd.live_changed.connect(self._on_live_changed)
@@ -304,6 +326,7 @@ class MainWindow(QMainWindow):
 
         tp.play_pause.connect(rd.toggle)
         tp.stop.connect(rd.stop)
+        tp.emergency.connect(self.emergency_stop)
         tp.restart.connect(rd.restart)
         tp.previous_book.connect(lambda: self.open_neighbour(-1))
         tp.next_book.connect(lambda: self.open_neighbour(1))
@@ -327,6 +350,8 @@ class MainWindow(QMainWindow):
         sp.cancel_test_requested.connect(self.cancel_voice_test)
         sp.manage_voices_requested.connect(self.manage_voices)
         sp.voice_studio_requested.connect(self.open_voice_studio)
+        sp.characters_requested.connect(self._open_characters)
+        sp.harmonize_toggled.connect(self._on_harmonize)
         sp.emotion_toggled.connect(lambda on: self._set_reading_option("emotion_mode", on))
         sp.cinematic_toggled.connect(lambda on: self._set_reading_option("cinematic_mode", on))
         sp.live_reading_requested.connect(rd.toggle_live)
@@ -481,8 +506,40 @@ class MainWindow(QMainWindow):
         self._set_status("Paramètres d'origine rétablis.")
 
     def open_help(self) -> None:
-        """Open the character detection & live reading guide."""
-        HelpDialog(self).exec()
+        """Open the help and tutorials."""
+        HelpDialog(self, on_tour=self.start_tour).exec()
+
+    def start_tour(self) -> None:
+        """Show each area of the window, one after the other."""
+        sp, tp = self.settings_panel, self.transport
+        for panel, width in ((self.library_panel, LibraryPanel.WIDTH), (sp, SettingsPanel.WIDTH)):
+            panel.setFixedWidth(width)
+            panel.show()
+        tp.btn_settings.setChecked(True)
+        sp.tabs.setCurrentIndex(0)
+        QApplication.processEvents()          # the areas need their final place
+        self._tour = GuidedTour(self, [
+            (self.library_panel, "1. Votre bibliothèque", "Ajoutez vos livres ici, puis cliquez sur un livre pour l'ouvrir."),
+            (self.reader, "2. Le texte", "Le passage lu est surligné. Cliquez sur une phrase pour lire à partir de là."),
+            (tp.btn_play, "3. Lire et mettre en pause", "Ce bouton ou la touche Espace lance la lecture."),
+            (tp.btn_emergency, "4. Arrêt d'urgence", "Coupe immédiatement toutes les voix. La touche F12 fait la même chose partout dans le logiciel."),
+            (self.btn_characters, "5. Fiche personnages", "Donnez une voix et un volume à chaque personnage du livre."),
+            (self.btn_live, "6. Lecture vivante", "Chaque personnage parle avec sa voix et son émotion."),
+            (sp, "7. Les réglages", "Voix : qui lit et comment. Lecture : sortie du son et interprétation. Affichage : thème et texte. Système : dossiers et mises à jour."),
+            (tp.btn_export, "8. Exporter", "Transformez le livre en fichier audio WAV ou MP3."),
+            (self.btn_help, "9. Besoin d'aide ?", "Tous les tutoriels sont ici, ou avec la touche F1."),
+        ])
+
+    def emergency_stop(self) -> None:
+        """Silence every voice, whichever window started it."""
+        stop_everything()
+        self._set_status("Arrêt d'urgence : toutes les voix sont coupées.")
+
+    def _open_characters(self) -> None:
+        if self.book:
+            self.actions.characters(self.book.path)
+        else:
+            self._set_status("Ouvrez d'abord un livre pour voir ses personnages.")
 
     def refresh_app(self) -> None:
         """Stop active playback/tasks and reload UI, voices, library and current book."""
@@ -674,7 +731,24 @@ class MainWindow(QMainWindow):
         self.reader.show_message(f"Impossible d'ouvrir ce livre.\n\n{message}")
 
     # ── Reading feedback ─────────────────────────────────────────────────────
+    def _on_recording(self, ready: int, total: int, eta: int) -> None:
+        """Progress of the neural voices recorded ahead of the reading."""
+        self.recording_row.setVisible(ready < total)
+        self.btn_play_now.setVisible(eta >= 0)
+        self.recording_bar.setRange(0, max(1, total))
+        self.recording_bar.setValue(ready)
+        text = f"Enregistrement des voix : {ready} / {total} passages"
+        if eta == 0:
+            text += " — préparation…"
+        elif eta >= 60:
+            text += f" — lecture dans environ {round(eta / 60)} min"
+        elif eta > 0:
+            text += f" — lecture dans environ {eta} s"
+        self.recording_bar.setFormat(text)
+
     def _on_state(self, state: str) -> None:
+        if state not in (PLAYING, PAUSED):
+            self.recording_row.hide()
         self.transport.set_playing(state in (PLAYING, PREPARING))
         if state == PREPARING:
             self._set_status("Préparation de la lecture vivante IA…")
@@ -721,6 +795,12 @@ class MainWindow(QMainWindow):
 
     def _on_humanize(self, level: str) -> None:
         self.config.set("humanize", level)
+        self._fx_debounce.start()
+
+    def _on_harmonize(self, on: bool) -> None:
+        self.config.set("harmonize", on)
+        if self._voice_test:
+            self._voice_test.harmonize = on
         self._fx_debounce.start()
 
     def _on_profile_applied(self, profile: dict) -> None:
@@ -774,7 +854,7 @@ class MainWindow(QMainWindow):
                                  int(self.config.get("volume", 95)) / 100,
                                  voice_fx=self.config.get("voice_fx"),
                                  humanize=self.config.get("humanize", "off"),
-                                 loop=True,
+                                 loop=True, harmonize=bool(self.config.get("harmonize", True)),
                                  fx_provider=lambda: (self.config.get("voice_fx"), self.config.get("humanize", "off")))
         worker.status.connect(lambda msg: self.settings_panel.set_testing(True, msg))
         worker.done.connect(lambda msg: self.settings_panel.set_testing(False, msg))
@@ -787,9 +867,8 @@ class MainWindow(QMainWindow):
 
     def cancel_voice_test(self) -> None:
         """Stop the running voice test."""
-        if self._voice_test and self._voice_test.isRunning():
-            self._voice_test.cancel()
-            self._voice_test.wait(500)
+        retire(self._voice_test)
+        self._voice_test = None
         self.settings_panel.set_testing(False, "")
 
     def manage_voices(self) -> None:

@@ -1,24 +1,25 @@
 """« Enregistrer ma voix au micro » : 15–30 s WAV recorder + WAV/MP3 reference converter for Pocket/Kyutai TTS."""
 from __future__ import annotations
 
-from laplume.tts.natural import preferred_clone_index
-
 import logging
 import re
 import threading
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QCheckBox, QComboBox, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QProgressBar, QPushButton, QWidget,
 )
 
 from laplume.storage import paths
 from laplume.storage.config import Config
 from laplume.tts.base import trim_silence
+from laplume.tts.loopback import LoopbackStream, output_sources
 from laplume.tts.player import AudioPlayer
+
+from laplume.ui.widgets.clone_engine_combo import CloneEngineCombo
 
 from .base import Dialog
 
@@ -78,22 +79,38 @@ def input_devices() -> list[tuple[str, int | None]]:
     return devices
 
 
+def to_record_rate(audio: np.ndarray, rate: int) -> np.ndarray:
+    """Convert a capture made at the rate of the device to RECORD_SR."""
+    if rate == RECORD_SR or len(audio) == 0:
+        return audio
+    from math import gcd
+
+    from scipy.signal import resample_poly
+    common = gcd(int(rate), RECORD_SR)
+    return resample_poly(audio, RECORD_SR // common, int(rate) // common).astype(np.float32)
+
+
 class VoiceRecorderDialog(Dialog):
     """Record 15–30 s of the user's voice to clone with Pocket TTS (CPU) or Kyutai TTS."""
+
+    PLAYS_VOICES = True
+    HELP_TOPIC = "enregistrer"
 
     voice_saved = Signal(dict)
 
     def __init__(self, parent: QWidget | None, config: Config, language: str = "fr") -> None:
         super().__init__(
             parent,
-            "Enregistrer ma voix au micro",
-            "Enregistrez 15 à 30 secondes de votre voix dans un endroit calme (sans bruit de fond ni musique) "
+            "Enregistrer une voix",
+            "Enregistrez 15 à 30 secondes de voix claire, sans bruit de fond ni musique, depuis un micro ou "
+            "depuis le son du PC (Discord, navigateur, podcast…), "
             "pour la cloner avec Pocket TTS (CPU) ou Qwen3-TTS Base.",
             width=620,
         )
         self.config = config
         self.language = language
         self._stream = None
+        self._rate = RECORD_SR
         self._recording = False
         self._chunks: list[np.ndarray] = []
         self._audio: np.ndarray | None = None
@@ -105,15 +122,25 @@ class VoiceRecorderDialog(Dialog):
 
         # Microphone selection
         mic_row = QHBoxLayout()
-        mic_row.addWidget(QLabel("Microphone :"))
+        mic_row.addWidget(QLabel("Source :"))
         self.combo_mic = QComboBox()
         for label, idx in input_devices():
-            self.combo_mic.addItem(label, idx)
+            self.combo_mic.addItem(f"Entrée : {label}", idx)
+        for label, device_id in output_sources():
+            self.combo_mic.addItem(f"Son du PC : {label}", device_id)
+        self.combo_mic.setToolTip("« Son du PC » enregistre tout ce qui sort de cet appareil : choisissez celui "
+                                  "où vous entendez la voix, et coupez les autres sons.")
+        self.combo_mic.currentIndexChanged.connect(self._on_source_changed)
         mic_row.addWidget(self.combo_mic, 1)
         self.body.addLayout(mic_row)
 
+        self.chk_consent = QCheckBox("J'ai l'accord de la personne dont j'enregistre la voix")
+        self.chk_consent.setToolTip("Cloner la voix de quelqu'un sans son accord est interdit dans de nombreux pays.")
+        self.chk_consent.hide()
+        self.body.addWidget(self.chk_consent)
+
         # Sample script to read aloud
-        script_lbl = QLabel(SAMPLE_SCRIPT)
+        self.script_lbl = script_lbl = QLabel(SAMPLE_SCRIPT)
         script_lbl.setWordWrap(True)
         script_lbl.setObjectName("Card")
         script_lbl.setContentsMargins(12, 10, 12, 10)
@@ -161,11 +188,8 @@ class VoiceRecorderDialog(Dialog):
         self.body.addLayout(meta1)
 
         meta2 = QHBoxLayout()
-        self.combo_engine = QComboBox()
-        self.combo_engine.addItem("Pocket TTS (processeur, accès clonage requis)", "pocket")
-        self.combo_engine.addItem("Qwen3-TTS Base (NVIDIA)", "qwen_clone")
-        self.combo_engine.setCurrentIndex(preferred_clone_index())
-        meta2.addWidget(QLabel("Moteur :"))
+        self.combo_engine = CloneEngineCombo()
+        meta2.addWidget(QLabel("Moteur de lecture :"))
         meta2.addWidget(self.combo_engine, 1)
         self.body.addLayout(meta2)
 
@@ -198,8 +222,19 @@ class VoiceRecorderDialog(Dialog):
         else:
             self._start_recording()
 
+    def _from_computer(self) -> bool:
+        return isinstance(self.combo_mic.currentData(), str)
+
+    def _on_source_changed(self, _index: int) -> None:
+        self.chk_consent.setVisible(self._from_computer())
+        self.script_lbl.setVisible(not self._from_computer())
+
     def _start_recording(self) -> None:
         self._player.stop()
+        if self._from_computer() and not self.chk_consent.isChecked():
+            QMessageBox.information(self, "Accord requis",
+                                    "Cochez la case pour confirmer que la personne accepte que sa voix soit clonée.")
+            return
         try:
             import sounddevice as sd
         except ImportError:
@@ -211,20 +246,30 @@ class VoiceRecorderDialog(Dialog):
             self._level = 0.0
         dev = self.combo_mic.currentData()
 
-        def callback(indata, _frames, _time, _status) -> None:
-            mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
+        def keep(mono: np.ndarray) -> None:
             rms = float(np.sqrt(np.mean(mono * mono)))
             with self._lock:
                 self._chunks.append(mono)
                 self._level = min(1.0, rms * 5.0)
 
+        def callback(indata, _frames, _time, _status) -> None:
+            keep(np.asarray(indata[:, 0], dtype=np.float32).copy())
+
         try:
-            self._stream = sd.InputStream(samplerate=RECORD_SR, channels=1, dtype="float32",
-                                          device=dev, callback=callback)
-            self._stream.start()
+            if self._from_computer():
+                self._stream = LoopbackStream(dev, keep)
+                self._stream.start()
+                self._rate = self._stream.samplerate
+            else:
+                self._rate = RECORD_SR
+                self._stream = sd.InputStream(samplerate=RECORD_SR, channels=1, dtype="float32",
+                                              device=dev, callback=callback)
+                self._stream.start()
         except Exception as exc:
-            QMessageBox.warning(self, "Micro inaccessible", f"Impossible d'ouvrir le microphone :\n{exc}")
+            self._stream = None
+            QMessageBox.warning(self, "Source inaccessible", f"Impossible d'enregistrer cette source :\n{exc}")
             return
+        self.combo_mic.setEnabled(False)
         self._recording = True
         self.btn_record.setText("Arrêter l'enregistrement")
         self.btn_play.setEnabled(False)
@@ -243,9 +288,11 @@ class VoiceRecorderDialog(Dialog):
                 pass
             self._stream = None
         with self._lock:
-            self._audio = np.concatenate(self._chunks)[:30 * RECORD_SR] if self._chunks else None
+            captured = np.concatenate(self._chunks)[:30 * self._rate] if self._chunks else None
+            self._audio = to_record_rate(captured, self._rate) if captured is not None else None
             self._level = 0.0
         self.meter.setValue(0)
+        self.combo_mic.setEnabled(True)
         self.btn_record.setText("Enregistrer")
         has_audio = self._audio is not None and len(self._audio) > RECORD_SR
         self.btn_play.setEnabled(has_audio)
@@ -254,16 +301,24 @@ class VoiceRecorderDialog(Dialog):
         if has_audio:
             secs = len(self._audio) / RECORD_SR
             self.lbl_time.setText(f"{int(secs // 60):02d}:{int(secs % 60):02d}  (prêt à réécouter ou enregistrer)")
+            if float(np.max(np.abs(self._audio))) < 0.003:
+                self.btn_save.setEnabled(False)
+                self.lbl_time.setText("Aucun son capté : choisissez une autre source")
+        else:
+            self.lbl_time.setText("Trop court ou aucun son : recommencez")
 
     def _tick(self) -> None:
         with self._lock:
             n = sum(len(c) for c in self._chunks)
             lvl = self._level
-        secs = n / RECORD_SR
+        secs = n / self._rate
         if secs >= 30:
             self._stop_recording()
             return
         self.meter.setValue(int(lvl * 100))
+        if n == 0 and self._from_computer():
+            self.lbl_time.setText("En attente de son… lancez la lecture sur le PC")
+            return
         self.lbl_time.setText(f"{int(secs // 60):02d}:{int(secs % 60):02d}  (15 à 30 s conseillées)")
 
     def _clear_recording(self) -> None:
