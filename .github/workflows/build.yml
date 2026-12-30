@@ -1,0 +1,80 @@
+name: Build Linux & macOS
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release existante à compléter (ex. v3.4.2). Vide : fabriquer sans publier."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, label: Linux-x86_64 }
+          - { os: macos-latest, label: macOS-AppleSilicon }
+          - { os: macos-15-intel, label: macOS-Intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 xvfb
+      - name: Package
+        run: bash packaging/package_unix.sh
+      - name: Check the packaged app
+        run: bash packaging/check_unix.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaPlumeLumineuse3-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libportaudio2 libegl1 libgl1 libxkbcommon-x11-0
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest tests -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  attach-release:
+    needs: [package, test]
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$TAG" dist/* --clobber

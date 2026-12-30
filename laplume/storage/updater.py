@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import platform
 import sys
 import tempfile
 import urllib.error
@@ -52,7 +53,8 @@ def _matching_asset(assets: list[dict]) -> dict | None:
     if sys.platform == "win32":
         suffixes = (".exe",)
     elif sys.platform == "darwin":
-        suffixes = ("macos.zip", ".dmg", ".zip")
+        chip = "applesilicon" if platform.machine() == "arm64" else "intel"
+        suffixes = (f"macos-{chip}.zip",)
     else:
         suffixes = ("linux-x86_64.tar.gz", ".appimage", ".tar.gz")
     for suffix in suffixes:

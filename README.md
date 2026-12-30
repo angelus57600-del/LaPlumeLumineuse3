@@ -63,7 +63,9 @@
 
 - **Windows (Plume 3.2)** : [Télécharger `LaPlumeLumineuse3_Installateur.exe`](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest)
   - L'installateur remplace proprement toute ancienne version tout en conservant votre bibliothèque et vos réglages (`%APPDATA%\LaPlumeLumineuse`).
-- **Linux & macOS** : des archives prêtes à l'emploi (`LaPlumeLumineuse3-Linux-x86_64.tar.gz` et `LaPlumeLumineuse3-macOS.zip`) sont générées automatiquement via GitHub Actions dans les [Releases](https://github.com/angelus57600-del/LaPlumeLumineuse3/releases/latest) et l'onglet **Actions**.
+- **Linux (x64)** : `LaPlumeLumineuse3-Linux-x86_64.tar.gz`. Extraire puis lancer `./LaPlumeLumineuse3/LaPlumeLumineuse3`. Sous Debian/Ubuntu, installer d'abord : `sudo apt install libportaudio2 libxcb-cursor0`.
+- **macOS** : `LaPlumeLumineuse3-macOS-AppleSilicon.zip` (puces M1 et suivantes) ou `LaPlumeLumineuse3-macOS-Intel.zip`. Extraire puis ouvrir l'application. Elle n'est pas signée par Apple : au premier lancement, autorisez-la dans *Réglages Système > Confidentialité et sécurité*.
+- L'enregistrement direct du son de l'ordinateur n'existe que sous Windows.
 
 ## Lancer depuis les sources
 

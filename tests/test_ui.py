@@ -1,6 +1,7 @@
 """Interface checks (offscreen): dialogs open, library logic, theme contrast."""
 from __future__ import annotations
 
+import sys
 import os
 
 import pytest
@@ -58,6 +59,7 @@ def test_icons_present_and_recoloured(app):
         assert not manager.icon(name).isNull(), name
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="chemins avec lettre de lecteur, propres à Windows")
 def test_library_keeps_unplugged_drive_books(user_dir, tmp_path):
     from laplume.storage.library import Library
     book = tmp_path / "a.txt"
