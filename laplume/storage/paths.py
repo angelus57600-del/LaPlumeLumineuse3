@@ -57,7 +57,10 @@ def _user_root(program_dir: Path, program_writable: bool) -> Path:
 # ── Program (read-only) ──────────────────────────────────────────────────────
 PROGRAM_DIR: Path = _program_root()
 _CUSTOM_USER_DIR = bool(os.environ.get("LAPLUME_USER_DIR"))
-_PROGRAM_WRITABLE = (not _CUSTOM_USER_DIR) and _is_writable(PROGRAM_DIR)
+# Linux/macOS packages set LAPLUME_PACKAGED: user data then never goes inside the app,
+# so replacing the app by a newer one keeps the library and the voices.
+_PACKAGED = bool(os.environ.get("LAPLUME_PACKAGED"))
+_PROGRAM_WRITABLE = (not _CUSTOM_USER_DIR) and (not _PACKAGED) and _is_writable(PROGRAM_DIR)
 ASSETS_DIR = PROGRAM_DIR / "assets"
 ICONS_DIR = ASSETS_DIR / "icons"
 FONTS_DIR = ASSETS_DIR / "fonts"
