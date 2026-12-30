@@ -11,7 +11,7 @@ pedalboard>=0.9
 piper-tts>=1.2
 edge-tts>=6.1
 pymupdf>=1.23
-pymupdf<2; sys_platform == "darwin" and platform_machine == "x86_64"   # derniere version prete pour Mac Intel
+pymupdf==1.28.2; sys_platform == "darwin" and platform_machine == "x86_64"   # derniere version prete pour Mac Intel
 python-docx>=1.1
 EbookLib>=0.18
 beautifulsoup4>=4.12
