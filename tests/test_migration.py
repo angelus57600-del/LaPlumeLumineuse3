@@ -1,6 +1,8 @@
 """Migration v2 → v3: merge rules, renames, positions and safety guarantees."""
 from __future__ import annotations
 
+import sys
+import pytest
 import json
 import os
 from pathlib import Path
@@ -52,6 +54,7 @@ def _legacy(tmp_path: Path):
     return {"recente": [recent], "setup": [setup]}, book, recent, setup
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="chemins avec lettre de lecteur, propres à Windows")
 def test_full_migration(user_dir, tmp_path):
     from laplume.storage import migration, paths
     candidates, book, recent, setup = _legacy(tmp_path)
@@ -101,6 +104,7 @@ def test_positions_tie_keeps_most_advanced():
     assert merge_memories([a, b])["b"]["chunk"] == 7
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="chemins avec lettre de lecteur, propres à Windows")
 def test_theme_and_id_renames():
     from laplume.storage.migration_rules import THEME_MAP, rename_voice_id
     assert THEME_MAP["moderne"] == "Nuit" and THEME_MAP["noir/doré"] == "Nuit"
